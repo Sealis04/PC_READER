@@ -71,6 +71,13 @@
       "when": 1796362422506,
       "tag": "0009_eminent_mister_sinister",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796365423927,
+      "tag": "0010_absent_elektra",
+      "breakpoints": true
     }
   ]
 }

@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { getDb } from "@/db";
-import { currentDownloadPin } from "@/lib/download-pin";
+import { currentDownloadPin, downloadLockedUntil } from "@/lib/download-pin";
 import { formatBytes, formatDateTime, TIME_ZONE } from "@/lib/format";
 import { listReleases, MAX_RELEASE_BYTES, versionSummary } from "@/lib/releases";
 import { DownloadPinCard } from "./download-pin-card";
@@ -14,7 +14,8 @@ export default async function UpdatesPage() {
   const db = getDb();
   const releases = await listReleases(db);
   const current = releases[0] ?? null;
-  const [summary, pin] = await Promise.all([versionSummary(db, current), currentDownloadPin(db)]);
+  const [summary, pin, lockedUntil] = await Promise.all([versionSummary(db, current), currentDownloadPin(db), downloadLockedUntil(db)]);
+  const lockedMinutes = lockedUntil ? Math.max(1, Math.ceil((lockedUntil.getTime() - Date.now()) / 60_000)) : 0;
 
   return (
     <>
@@ -56,6 +57,11 @@ export default async function UpdatesPage() {
           <p className="sub">
             Anyone with this PIN can get the current installer from <Link href="/download">/download</Link> (for setting up a new PC). It is not the IT PIN and cannot register a PC by itself.
           </p>
+          {lockedUntil && (
+            <p role="alert" className="error">
+              Download page locked for {lockedMinutes} min after too many wrong PINs (until {formatDateTime(lockedUntil)}). Every PIN is refused until then.
+            </p>
+          )}
           <DownloadPinCard initial={{ pin: pin.pin, expiresAt: pin.expiresAt.toISOString(), stepHours: pin.stepHours }} timeZone={TIME_ZONE} />
         </section>
       </div>

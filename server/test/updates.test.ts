@@ -7,7 +7,19 @@ import { devices, downloadPinState, installerDownloadLog, settingsUnlockAttempts
 import { handleRegister } from "@/lib/agent/register";
 import { handleUpdateDownload } from "@/lib/agent/update";
 import { handleDownloadFile, handleDownloadPin } from "@/lib/download";
-import { checkToken, currentDownloadPin, deriveDownloadPin, makeToken, rotateDownloadPin, setDownloadPinStep, TOKEN_TTL_MS } from "@/lib/download-pin";
+import {
+  checkToken,
+  currentDownloadPin,
+  deriveDownloadPin,
+  DOWNLOAD_LOCK_WINDOW_MS,
+  downloadLockedUntil,
+  makeToken,
+  MAX_WRONG_DOWNLOAD_PINS_GLOBAL,
+  redeemDownloadPin,
+  rotateDownloadPin,
+  setDownloadPinStep,
+  TOKEN_TTL_MS,
+} from "@/lib/download-pin";
 import { handleListReleases, handleSetDownloadPinStep, handleUploadRelease } from "@/lib/dashboard-updates";
 import { clientIp } from "@/lib/it-pin";
 import { pcHashForCurrent } from "@/lib/recovery-key";
@@ -267,6 +279,59 @@ describe("public installer download", () => {
     const reasons = (await logRows()).map((r) => r.reason);
     expect(reasons.filter((r) => r === "wrong_pin")).toHaveLength(5);
     expect(reasons).toContain("too_many_attempts");
+  });
+
+  test("rotating X-Forwarded-For dodges the per-IP limit but not the global one: 30 wrong PINs in 10 minutes lock the page", async () => {
+    await upload("0.3.0");
+    const { pin } = await currentDownloadPin(db());
+    // Each spoofed address stays under the per-IP limit (4 wrong each), so only the global cap can stop it.
+    for (let i = 0; i < MAX_WRONG_DOWNLOAD_PINS_GLOBAL; i++) {
+      expect((await pinRequest(wrongPin(pin), `10.9.${Math.floor(i / 4)}.1`)).status).toBe(403);
+    }
+    expect(await downloadLockedUntil(db())).not.toBeNull();
+    // Locked for everyone, the right PIN and fresh addresses included.
+    for (const ip of ["192.0.2.50", "198.51.100.9", "unknown"]) {
+      const res = await pinRequest(pin, ip);
+      expect(res.status).toBe(429);
+      const body = (await res.json()) as { error: string; message: string; locked_until: string };
+      expect(body.error).toBe("download_locked");
+      expect(body.message).toMatch(/^The download page is locked for (9|10) min after too many wrong PINs$/);
+      expect(new Date(body.locked_until).getTime()).toBeGreaterThan(Date.now() + DOWNLOAD_LOCK_WINDOW_MS - 60_000);
+    }
+    const rows = await logRows();
+    expect(rows.filter((r) => r.reason === "wrong_pin")).toHaveLength(MAX_WRONG_DOWNLOAD_PINS_GLOBAL);
+    expect(rows.filter((r) => r.reason === "download_locked").map((r) => [r.success, r.clientIp])).toEqual([
+      [false, "192.0.2.50"],
+      [false, "198.51.100.9"],
+      [false, "unknown"],
+    ]);
+    expect(JSON.stringify(rows)).not.toContain(pin);
+  });
+
+  test("the global lock lifts 10 minutes after the 30th newest wrong PIN; refused tries do not extend it", async () => {
+    await upload("0.3.0");
+    const t0 = new Date("2026-12-04T02:00:00Z");
+    const at = (ms: number) => new Date(t0.getTime() + ms);
+    // 30 wrong PINs, one second apart, each from its own spoofed address.
+    for (let i = 0; i < MAX_WRONG_DOWNLOAD_PINS_GLOBAL; i++) {
+      expect(await redeemDownloadPin(db(), "000000x", `10.8.0.${i}`, at(i * 1000))).toEqual({ ok: false, reason: "wrong_pin" });
+    }
+    const first = at(0);
+    const unlock = new Date(first.getTime() + DOWNLOAD_LOCK_WINDOW_MS);
+    expect(await downloadLockedUntil(db(), at(29_000))).toEqual(unlock);
+    // Refused attempts during the lock (logged as download_locked) leave it where it was.
+    for (let i = 0; i < 5; i++) {
+      const out = await redeemDownloadPin(db(), "123456", "10.8.1.1", at(60_000 + i * 1000));
+      expect(out).toMatchObject({ ok: false, reason: "download_locked", lockedUntil: unlock });
+    }
+    expect(await downloadLockedUntil(db(), new Date(unlock.getTime() - 1))).toEqual(unlock);
+    expect(await downloadLockedUntil(db(), unlock)).toBeNull();
+    const pin = (await currentDownloadPin(db(), unlock)).pin;
+    expect((await redeemDownloadPin(db(), pin, "10.8.1.1", unlock)).ok).toBe(true);
+    // 29 wrong PINs in a later window (the earlier ones have aged out) are not enough.
+    const later = at(DOWNLOAD_LOCK_WINDOW_MS * 3);
+    for (let i = 0; i < MAX_WRONG_DOWNLOAD_PINS_GLOBAL - 1; i++) await redeemDownloadPin(db(), "000000x", `10.7.0.${i}`, later);
+    expect(await downloadLockedUntil(db(), later)).toBeNull();
   });
 
   test("tampered, expired or outdated tokens send the browser back to /download", async () => {

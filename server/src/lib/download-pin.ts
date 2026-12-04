@@ -1,5 +1,5 @@
 import { createHmac, randomBytes } from "node:crypto";
-import { and, count, eq, gte, sql } from "drizzle-orm";
+import { and, count, desc, eq, gte, sql } from "drizzle-orm";
 import type { Db } from "@/db";
 import { downloadPinState, installerDownloadLog, type AppRelease } from "@/db/schema";
 import { currentRelease, getRelease } from "@/lib/releases";
@@ -9,13 +9,17 @@ import { safeEqual, stepEndsAt, stepKey, truncatedCode } from "@/lib/step-pin";
 // secret and generation, with a step of 1 (default), 8 or 24 hours chosen on /updates. A correct PIN buys
 // a short-lived signed token for the current release; the file is fetched with that token, so the PIN is
 // never part of a URL. Every PIN try and file fetch goes to the append-only installer_download_log (never
-// the PIN or the token); 5 wrong PINs per minute per client IP are refused.
+// the PIN or the token); 5 wrong PINs per minute per client IP are refused. The client IP can be spoofed
+// when there is no proxy in front (local-only mode trusts X-Forwarded-For), so a second, global limit locks
+// the whole page after 30 wrong PINs in 10 minutes from all callers together.
 
 export const DOWNLOAD_PIN_DIGITS = 6;
 export const STEP_HOURS = [1, 8, 24] as const;
 export type StepHours = (typeof STEP_HOURS)[number];
 export const MAX_WRONG_DOWNLOAD_PINS = 5;
 export const DOWNLOAD_RATE_WINDOW_MS = 60_000;
+export const MAX_WRONG_DOWNLOAD_PINS_GLOBAL = 30;
+export const DOWNLOAD_LOCK_WINDOW_MS = 10 * 60 * 1000;
 export const TOKEN_TTL_MS = 10 * 60 * 1000;
 
 export const isStepHours = (v: unknown): v is StepHours => STEP_HOURS.includes(v as StepHours);
@@ -75,6 +79,24 @@ async function tooManyWrong(db: Db, clientIp: string, now: Date): Promise<boolea
   return wrong >= MAX_WRONG_DOWNLOAD_PINS;
 }
 
+// The global lock: while the last 10 minutes hold 30 or more wrong PINs (any caller), every PIN attempt is
+// refused. It lifts when enough of them age out of the window, i.e. 10 minutes after the 30th newest one.
+// Returns when it lifts, or null when the page is not locked. Refused attempts are logged as
+// download_locked, not wrong_pin, so they do not extend the lock.
+export async function downloadLockedUntil(db: Db, now = new Date()): Promise<Date | null> {
+  const since = new Date(now.getTime() - DOWNLOAD_LOCK_WINDOW_MS);
+  const rows = await db
+    .select({ createdAt: installerDownloadLog.createdAt })
+    .from(installerDownloadLog)
+    .where(and(eq(installerDownloadLog.reason, "wrong_pin"), gte(installerDownloadLog.createdAt, since)))
+    .orderBy(desc(installerDownloadLog.createdAt))
+    .offset(MAX_WRONG_DOWNLOAD_PINS_GLOBAL - 1)
+    .limit(1);
+  if (rows.length === 0) return null;
+  const until = new Date(rows[0].createdAt.getTime() + DOWNLOAD_LOCK_WINDOW_MS);
+  return until > now ? until : null;
+}
+
 // Token: "<release id>.<expiry, unix ms>.<HMAC>", signed with the download PIN secret (so it is bound to
 // one release and dies with a lost secret). Not stored anywhere.
 function sign(secret: string, body: string): string {
@@ -97,7 +119,8 @@ export function checkToken(secret: string, token: string, now: Date): TokenCheck
 
 export type PinOutcome =
   | { ok: true; token: string; release: AppRelease; expiresAt: Date }
-  | { ok: false; reason: "no_release" | "wrong_pin" | "too_many_attempts" };
+  | { ok: false; reason: "no_release" | "wrong_pin" | "too_many_attempts" }
+  | { ok: false; reason: "download_locked"; lockedUntil: Date };
 
 // POST /api/download: a correct PIN gives a 10-minute token for the current release.
 export async function redeemDownloadPin(db: Db, pin: unknown, clientIp: string, now = new Date()): Promise<PinOutcome> {
@@ -105,6 +128,11 @@ export async function redeemDownloadPin(db: Db, pin: unknown, clientIp: string, 
   if (!release) {
     await log(db, clientIp, false, "no_release", null, now);
     return { ok: false, reason: "no_release" };
+  }
+  const lockedUntil = await downloadLockedUntil(db, now);
+  if (lockedUntil) {
+    await log(db, clientIp, false, "download_locked", release.id, now);
+    return { ok: false, reason: "download_locked", lockedUntil };
   }
   if (await tooManyWrong(db, clientIp, now)) {
     await log(db, clientIp, false, "too_many_attempts", release.id, now);

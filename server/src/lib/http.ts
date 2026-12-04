@@ -12,6 +12,7 @@ export type ErrorCode =
   | "pin_required"
   | "approval_invalid"
   | "too_many_attempts"
+  | "download_locked"
   | "payload_too_large"
   | "unsupported_media_type"
   | "not_found"

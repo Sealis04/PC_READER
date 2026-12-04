@@ -63,6 +63,7 @@ export const downloadLogReason = pgEnum("download_log_reason", [
   "file_sent",
   "wrong_pin",
   "too_many_attempts",
+  "download_locked",
   "no_release",
   "invalid_token",
   "expired_token",
@@ -490,7 +491,7 @@ export const installerDownloadLog = pgTable(
     reason: downloadLogReason("reason").notNull(),
     clientIp: text("client_ip"),
   },
-  (t) => [index("installer_download_log_ip_idx").on(t.clientIp, t.createdAt)],
+  (t) => [index("installer_download_log_ip_idx").on(t.clientIp, t.createdAt), index("installer_download_log_reason_idx").on(t.reason, t.createdAt)],
 );
 
 export type Device = typeof devices.$inferSelect;
