@@ -18,6 +18,8 @@ import {
   Session,
   Branding,
   MissedUpdate,
+  Update,
+  InstallUpdate,
 } from "../wailsjs/go/bound/App";
 import { EventsOn } from "../wailsjs/runtime/runtime";
 
@@ -162,6 +164,53 @@ async function checkPrompt() {
   if (p.confirm) confirmUser(h, p.message);
   else editUser(h, p.message);
 }
+
+// ---- desktop app updates (Windows): "Version X is available" + Install (IT PIN, then the admin prompt) ----
+
+const updateBanner = el("div", {});
+let updateMessage = null; // the last Install outcome, kept while the banner redraws
+
+async function refreshUpdate() {
+  const u = await Update();
+  if (!u.available) {
+    updateBanner.replaceChildren(updateMessage ?? "");
+    return;
+  }
+  const btn = el("button", { class: "primary" }, "Install");
+  btn.disabled = u.busy;
+  btn.addEventListener("click", installUpdate);
+  const progress = u.busy
+    ? el(
+        "div",
+        {},
+        el("p", { class: "muted" }, u.phase === "starting" ? "Starting the setup… approve the Windows prompt (IT)." : `Downloading… ${u.percent}%`),
+        el("div", { class: "bar", role: "img", "aria-label": `${u.percent}% downloaded` }, el("span", { style: `width:${u.percent}%` })),
+      )
+    : "";
+  updateBanner.replaceChildren(
+    el(
+      "div",
+      { class: "card update" },
+      el("h2", {}, `Version ${u.version} is available`),
+      el("p", { class: "muted" }, `${u.size}. Installing needs the IT PIN and IT's approval at the Windows prompt.`),
+      updateMessage ?? "",
+      progress,
+      el("div", { class: "actions" }, btn),
+    ),
+  );
+}
+
+async function installUpdate() {
+  if (!(await ensurePin("Installing the update needs the IT PIN."))) return;
+  updateMessage = null;
+  let res = await InstallUpdate("");
+  if (res.needsPin && (await pinDialog(res.message))) res = await InstallUpdate(""); // the PIN changed: ask once more
+  refreshSession();
+  updateMessage = message(res.ok ? "ok" : "error", res.message);
+  await refreshUpdate();
+}
+
+EventsOn("update", refreshUpdate);
 
 EventsOn("connection", refreshConnection);
 EventsOn("prompt-details", checkPrompt);
@@ -380,6 +429,7 @@ function dl(rows) {
 
 function renderHome(h, banner) {
   refreshMissed();
+  refreshUpdate();
   const s = h.summary;
   const u = h.assignedUser;
   const status = el("div", {}, banner);
@@ -425,6 +475,7 @@ function renderHome(h, banner) {
     el("h1", {}, "My computer"),
     el("p", { class: "muted" }, "You can look at your computer's details here. Report now, Update my details and Settings need the IT PIN."),
     missedNotice,
+    updateBanner,
     h.reported ? "" : el("p", { class: "muted" }, "These specs were just read from this computer and have not been sent to IT yet. Press “Report now”."),
     status,
     h.needsReregistration ? el("div", {}, message("error", h.message), reregisterButton()) : "",

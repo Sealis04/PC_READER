@@ -83,3 +83,4 @@ button.link { border: none; background: none; padding: 4px 8px; color: var(--mut
 .top .conn { margin-left: auto; }
 .overlay { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.45); display: grid; place-items: center; padding: 24px; z-index: 10; }
 .dialog { width: min(420px, 100%); margin: 0; }
+.card.update { border-color: var(--accent); }

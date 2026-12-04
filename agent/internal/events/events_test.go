@@ -2,10 +2,12 @@ package events
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -282,5 +284,53 @@ func TestUpdateTypesMatchTheContract(t *testing.T) {
 	}
 	if err := contract.Validate("update-download", payload.UpdateDownload{Version: "0.3.0"}); err == nil {
 		t.Fatal("update-download without a PIN passed")
+	}
+}
+
+func TestUpdateAvailableEvent(t *testing.T) {
+	fixture, err := os.ReadFile(contract.Fixture("events/update-available.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var msg struct {
+		Data any `json:"data"`
+	}
+	if err := json.Unmarshal(fixture, &msg); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := json.Marshal(msg.Data) // one line, as the server sends it
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "event: hello\ndata: {\"heartbeat_seconds\":25}\n\n")
+		fmt.Fprintf(w, "event: update_available\ndata: %s\n\n", data)
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	}))
+	defer srv.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	var got payload.UpdateAvailable
+	c := &Client{Credentials: creds(srv.URL), Sleep: noSleep, OnUpdateAvailable: func(u payload.UpdateAvailable) { got = u; cancel() },
+		OnClosed: func(_ bool, err error) { t.Errorf("closed: %v", err); cancel() }}
+	_ = c.Run(ctx)
+	if got.Version != "0.3.0" || got.Size != 9437184 || len(got.SHA256) != 64 {
+		t.Fatalf("update = %+v", got)
+	}
+}
+
+func TestUnreadableUpdateEndsTheConnection(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "event: hello\ndata: {\"heartbeat_seconds\":25}\n\nevent: update_available\ndata: {\"version\":\"0.3.0\",\"size\":0}\n\n")
+	}))
+	defer srv.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	var closedErr error
+	c := &Client{Credentials: creds(srv.URL), Sleep: noSleep,
+		OnUpdateAvailable: func(payload.UpdateAvailable) { t.Error("bad update delivered") },
+		OnClosed:          func(_ bool, err error) { closedErr = err; cancel() }}
+	_ = c.Run(ctx)
+	if closedErr == nil || !strings.Contains(closedErr.Error(), "unreadable") {
+		t.Fatalf("closed with %v", closedErr)
 	}
 }

@@ -62,6 +62,9 @@ type Client struct {
 	// OnServerMoved for a "server_moved" event (IT moved the server). Both on the reading goroutine.
 	OnRecoveryKey func(payload.RecoveryKey)
 	OnServerMoved func(payload.ServerMoved)
+	// OnUpdateAvailable runs for an "update_available" event (M8: a newer Windows desktop release), on
+	// the reading goroutine.
+	OnUpdateAvailable func(payload.UpdateAvailable)
 
 	mu        sync.Mutex
 	cancelCur context.CancelFunc // ends the current connection (Reconnect)
@@ -280,6 +283,14 @@ func (c *Client) dispatch(event, data string, opened *bool) (bad bool) {
 		}
 		if c.OnServerMoved != nil {
 			c.OnServerMoved(m)
+		}
+	case "update_available":
+		var u payload.UpdateAvailable
+		if err := json.Unmarshal([]byte(data), &u); err != nil || u.Version == "" || u.Size <= 0 || u.SHA256 == "" {
+			return true
+		}
+		if c.OnUpdateAvailable != nil {
+			c.OnUpdateAvailable(u)
 		}
 	}
 	return false

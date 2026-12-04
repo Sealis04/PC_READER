@@ -161,6 +161,12 @@ func (s *shell) startRunner() {
 		OnRecoveryKey: func() { s.emit("recovery-key") },
 		// The address changed (IT's server move); the connection to the new one follows.
 		OnMoved: func() { s.emit("connection") },
+		// A newer release (Windows only; bound ignores it on macOS): the window shows the Install banner.
+		OnUpdateAvailable: func(u payload.UpdateAvailable) {
+			if s.app.SetUpdateAvailable(u) {
+				s.emit("update")
+			}
+		},
 	}
 	go func() { _ = r.Run(ctx) }()
 }
@@ -192,6 +198,7 @@ func main() {
 	svc.Log = func(level, category, message string) { _ = s.log.Add(level, category, message) }
 	s.app = bound.New(svc, displayVersion())
 	s.app.OnReady = s.ready
+	s.app.OnUpdateProgress = func() { s.emit("update") }
 	s.tray = newTray(s.showWindow, s.reportNow)
 
 	err := wails.Run(&options.App{

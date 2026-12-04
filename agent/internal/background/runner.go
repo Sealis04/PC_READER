@@ -72,6 +72,9 @@ type Runner struct {
 	OnRecoveryKey func()
 	// OnMoved is called after the PC followed a server move to a new address.
 	OnMoved func()
+	// OnUpdateAvailable is called when the server announces a newer desktop release (M8). The desktop
+	// app shows it; installing needs the IT PIN at the PC, so nothing happens on its own.
+	OnUpdateAvailable func(payload.UpdateAvailable)
 
 	mu       sync.Mutex
 	status   Status
@@ -169,6 +172,12 @@ func (r *Runner) Run(ctx context.Context) error {
 		},
 		OnRequest:     func(req payload.PendingRequest) { go r.handle(req) },
 		OnRecoveryKey: func(k payload.RecoveryKey) { go r.applyRecoveryKey(k) },
+		OnUpdateAvailable: func(u payload.UpdateAvailable) {
+			r.log(locallog.Info, locallog.Update, "Version %s of the app is available", u.Version)
+			if r.OnUpdateAvailable != nil {
+				r.OnUpdateAvailable(u)
+			}
+		},
 	}
 	c.OnServerMoved = func(m payload.ServerMoved) { go r.followMove(c, m) }
 	if r.Tune != nil {
