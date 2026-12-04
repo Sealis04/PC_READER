@@ -9,8 +9,9 @@ interface Connection {
   close: () => void;
 }
 
-// Server-wide news every open stream acts on (a new recovery key, a server move started or ended).
-export type BroadcastKind = "recovery_key" | "server_move";
+// Server-wide news every open stream acts on (a new recovery key, a server move started or ended, a new
+// desktop app release).
+export type BroadcastKind = "recovery_key" | "server_move" | "update";
 type BroadcastListener = (kind: BroadcastKind) => void;
 
 interface NotifierState {

@@ -1,9 +1,9 @@
-import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHmac, randomBytes } from "node:crypto";
 import { and, count, desc, eq, gte, isNull, sql } from "drizzle-orm";
 import type { Db } from "@/db";
 import { itPinState, settingsUnlockAttempts, type SettingsUnlockAttempt } from "@/db/schema";
-import { TIME_ZONE } from "@/lib/format";
 import { errorResponse } from "@/lib/http";
+import { safeEqual, stepEndsAt, stepKey, truncatedCode } from "@/lib/step-pin";
 
 // The IT PIN: 6 digits from HMAC(secret, local hour + generation), like TOTP with a 1-hour step.
 // The hour is read in DISPLAY_TIMEZONE, so the PIN changes at the top of the hour there. "Change
@@ -14,44 +14,13 @@ export const PIN_DIGITS = 6;
 export const MAX_WRONG_PER_WINDOW = 5;
 export const RATE_WINDOW_MS = 60_000;
 
-const hourParts = new Intl.DateTimeFormat("en-CA", {
-  timeZone: TIME_ZONE,
-  hourCycle: "h23",
-  year: "numeric",
-  month: "2-digit",
-  day: "2-digit",
-  hour: "2-digit",
-  minute: "2-digit",
-  second: "2-digit",
-});
-
-function localParts(now: Date): Record<string, number> {
-  const out: Record<string, number> = {};
-  for (const p of hourParts.formatToParts(now)) if (p.type !== "literal") out[p.type] = Number(p.value);
-  return out;
-}
-
-// "2026-10-20T15" — the wall-clock hour in the display time zone.
-function hourKey(now: Date): string {
-  const p = localParts(now);
-  const pad = (n: number, w = 2) => String(n).padStart(w, "0");
-  return `${pad(p.year, 4)}-${pad(p.month)}-${pad(p.day)}T${pad(p.hour)}`;
-}
-
-// The next top of the hour in the display time zone (whole-hour zones and the :30/:45 ones alike,
-// since it counts the minutes left in the local hour).
+// The next top of the hour in the display time zone.
 export function expiresAt(now: Date): Date {
-  const p = localParts(now);
-  const ms = ((59 - p.minute) * 60 + (60 - p.second)) * 1000 - now.getMilliseconds();
-  return new Date(now.getTime() + ms);
+  return stepEndsAt(now, 1);
 }
 
 export function derivePin(secret: string, generation: number, now: Date): string {
-  const mac = createHmac("sha256", secret).update(`${hourKey(now)}:${generation}`).digest();
-  // RFC 4226 dynamic truncation.
-  const offset = mac[mac.length - 1] & 0x0f;
-  const code = mac.readUInt32BE(offset) & 0x7fffffff;
-  return String(code % 10 ** PIN_DIGITS).padStart(PIN_DIGITS, "0");
+  return truncatedCode(secret, `${stepKey(now, 1)}:${generation}`, PIN_DIGITS);
 }
 
 // The one state row; created with a random secret on first use. IT_PIN_SECRET, when set, replaces
@@ -83,12 +52,6 @@ export async function rotateNow(db: Db, now = new Date()): Promise<CurrentPin> {
 }
 
 export type VerifyResult = "ok" | "wrong_pin" | "too_many_attempts";
-
-function safeEqual(a: string, b: string): boolean {
-  const x = Buffer.from(a);
-  const y = Buffer.from(b);
-  return x.length === y.length && timingSafeEqual(x, y);
-}
 
 export type PinMethod = "hourly_pin" | "register" | "update_details" | "manual_scan" | "confirm_details" | "reveal_secret" | "set_secret" | "reveal_recovery_key" | "rotate_recovery_key" | "server_move" | "upload_release" | "install_update";
 
@@ -164,8 +127,18 @@ export async function approvalMatches(db: Db, requestId: string, approval: strin
   return safeEqual(await approvalFor(db, requestId), approval);
 }
 
-// The first address in X-Forwarded-For (the reverse proxy's view of the caller); "unknown" without one.
+// The caller's address, for rate limits and logs. With CLIENT_IP_HEADER set (the setup scripts write
+// cf-connecting-ip when the Cloudflare Tunnel is on; Cloudflare sets that header itself, replacing what
+// the client sent) that header is used: its first entry, or the last one for x-forwarded-for (the entry
+// the proxy appended). When it is unset, or a request lacks the header (a PC on the LAN address), the
+// first address in X-Forwarded-For, then X-Real-IP; "unknown" without any.
 export function clientIp(req: Request): string {
+  const header = process.env.CLIENT_IP_HEADER?.trim().toLowerCase();
+  if (header) {
+    const entries = (req.headers.get(header) ?? "").split(",").map((v) => v.trim()).filter(Boolean);
+    const ip = header === "x-forwarded-for" ? entries.at(-1) : entries[0];
+    if (ip) return ip.slice(0, 64);
+  }
   const first = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
   return (first || req.headers.get("x-real-ip") || "unknown").slice(0, 64);
 }
