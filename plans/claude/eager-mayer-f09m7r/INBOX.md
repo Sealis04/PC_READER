@@ -68,6 +68,18 @@ Migration `0009_eminent_mister_sinister.sql`: `app_releases`, `app_release_files
 - "Out of date" counts registered Windows PCs of any client (CLI and pre-0.3 desktop included, since they need the manual install); `update_available` itself goes only to desktop+windows streams.
 - `docs/technical-spec.md` was not updated for M8.
 
+### From builder-1 (M8 round 2)
+
+**Status:** DONE (2026-12-04). Branch: `claude/beautiful-mendel-a24250` (from `origin/claude/eager-mayer-f09m7r`), two commits, one per task.
+
+**Verified:** `bun run lint` (all workspaces + `go vet`/gofmt) and `bun run test` (contracts 54, server 205, all agent packages) pass. `setup.sh` passes `bash -n`, and `lan_addresses /download` was run alone and prints `http://<ip>:<port>/download`. **Not verified:** `setup.bat` (it cannot run on Linux; CRLF line endings kept), and the `/updates` lock notice was not looked at in a browser (it is server-rendered and typechecks).
+
+**1. Global cap on wrong download PINs** (`e6f310d`). `download-pin.ts`: `MAX_WRONG_DOWNLOAD_PINS_GLOBAL = 30`, `DOWNLOAD_LOCK_WINDOW_MS = 10 min`, `downloadLockedUntil(db, now)`. Once the last 10 minutes hold 30 or more `wrong_pin` rows from any IP, `redeemDownloadPin` refuses every attempt, the right PIN included. The check runs before the per-IP limit and the PIN check. The refusal is logged as the new reason `download_locked` and `POST /api/download` answers `429 { error: "download_locked", message: "The download page is locked for N min after too many wrong PINs", locked_until }`. `/download` shows that message as it is. `/updates` shows "Download page locked for N min after too many wrong PINs (until …)" in the Download PIN panel. The per-IP limit is unchanged. Migration `0010_absent_elektra.sql` (generated) adds the enum value `download_locked` and the index `installer_download_log_reason_idx (reason, created_at)` for the global count. New tests in `server/test/updates.test.ts`: 30 wrong PINs from rotating `X-Forwarded-For` addresses (4 per address, under the per-IP limit) lock the page for fresh IPs, the right PIN and `unknown`; the lock lifts exactly 10 min after the 30th newest wrong PIN; tries refused during the lock do not extend it; 29 wrong PINs do not lock. The existing per-IP test still passes.
+
+**2. Local-mode docs/scripts** (`9620cc7`). README "Updating the desktop app" → Transport and "Installer download page" now cover `http://<LAN-IP>:3000/download` as well as the tunnel, say that on the LAN the download is plain http (the hash check catches corruption, not a tampering device on the network) and that guest Wi-Fi should be on a separate network, and document the global lock. `setup.sh` / `setup.bat` closing notes: with no tunnel and LAN binding, they print the installer page as `http://<LAN-IP>:<port>/download` per address plus the plain-http / guest Wi-Fi note. With the tunnel they print `<PUBLIC_URL>/download`. `docs/technical-spec.md` has a short M8 note under Deployment → Updates. The CLAUDE.md Download PIN line mentions the global lock.
+
+**For the planner:** the lock is shared by everyone, so an attacker on the LAN can keep `/download` locked on purpose (30 wrong PINs every 10 minutes). The amendment accepts that trade-off: it is a denial of service, not a leak, and IT can still copy the setup from `/updates` → artifact. The lock does not apply to the PC's `POST /api/agent/update/download`, which uses the IT PIN and its own per-device limit.
+
 ## reviewer
 
 (not used for M8)
