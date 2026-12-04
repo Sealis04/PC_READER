@@ -53,6 +53,40 @@ export async function readJson(req: Request): Promise<unknown> {
   }
 }
 
+// Reads a raw body of at most max bytes (413 beyond that, whether declared or not).
+export async function readBytes(req: Request, max: number): Promise<Uint8Array> {
+  const tooLarge = () => new HttpError(errorResponse(413, "payload_too_large", `Body exceeds ${max} bytes`));
+  if (Number(req.headers.get("content-length") ?? "0") > max) throw tooLarge();
+  if (!req.body) return new Uint8Array();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  const reader = req.body.getReader();
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.length;
+    if (size > max) {
+      await reader.cancel().catch(() => {});
+      throw tooLarge();
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks);
+}
+
+// A file download: no caching, exact length and the SHA-256 the receiver checks.
+export function fileResponse(bytes: Uint8Array, filename: string, sha256: string): Response {
+  return new Response(new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength) as Uint8Array<ArrayBuffer>, {
+    headers: {
+      "content-type": "application/octet-stream",
+      "content-length": String(bytes.byteLength),
+      "content-disposition": `attachment; filename="${filename}"`,
+      "x-content-sha256": sha256,
+      "cache-control": "no-store",
+    },
+  });
+}
+
 export function bearerToken(req: Request): string | null {
   const header = req.headers.get("authorization");
   const match = header?.match(/^Bearer\s+(\S+)$/i);

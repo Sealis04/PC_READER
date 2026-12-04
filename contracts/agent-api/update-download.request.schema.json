@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pcreader.internal/contracts/agent-api/update-download.request.schema.json",
+  "title": "POST /api/agent/update/download request (M8)",
+  "description": "The Windows desktop app asks for the setup of the version it was told about in update_available, with the IT PIN typed at the PC. The reply is the file itself (application/octet-stream) with Content-Length and X-Content-SHA256; the app checks both before running it. Errors: 401 bad device token, 403 wrong_pin, 429 too_many_attempts, 404 not_found (no release yet), 409 conflict (version is not the current release any more).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "pin"
+  ],
+  "properties": {
+    "version": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$",
+      "maxLength": 32
+    },
+    "pin": {
+      "type": "string",
+      "pattern": "^[0-9]{6}$"
+    }
+  }
+}

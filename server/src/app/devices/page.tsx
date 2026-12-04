@@ -5,6 +5,7 @@ import { DEVICE_STATUSES, isDeviceStatus } from "@/lib/inventory";
 import { isValidDate, listFields } from "@/lib/custom-fields";
 import { listDepartments, listDevices } from "@/lib/queries";
 import { recoveryStatus } from "@/lib/recovery-key";
+import { currentRelease, versionSummary } from "@/lib/releases";
 
 export const dynamic = "force-dynamic";
 
@@ -23,7 +24,7 @@ function ConnectionPill({ device }: { device: { online: boolean; lastSeenAt: Dat
 
 const BAD_STATUS = new Set(["for_disposal", "disposed", "lost"]);
 
-type Params = { recovery?: string; connection?: string; status?: string; department?: string; os?: string; q?: string; df?: string; after?: string; before?: string };
+type Params = { update?: string; recovery?: string; connection?: string; status?: string; department?: string; os?: string; q?: string; df?: string; after?: string; before?: string };
 
 export default async function DevicesPage({ searchParams }: { searchParams: Promise<Params> }) {
   const params = await searchParams;
@@ -40,16 +41,20 @@ export default async function DevicesPage({ searchParams }: { searchParams: Prom
   const dateFilter = dateField && (after || before) ? { fieldId: dateField.id, after, before } : undefined;
   const recovery = await recoveryStatus(db);
   const behind = params.recovery === "behind" && recovery.version !== null ? recovery.version : undefined;
-  const [rows, departments] = await Promise.all([
-    listDevices(db, { connection: filter, status, os, department, q, dateField: dateFilter, recoveryBehind: behind }),
+  const release = await currentRelease(db);
+  const updateBehind = params.update === "behind" && release ? release.version : undefined;
+  const [rows, departments, versions] = await Promise.all([
+    listDevices(db, { connection: filter, status, os, department, q, dateField: dateFilter, recoveryBehind: behind, updateBehind }),
     listDepartments(db),
+    release ? versionSummary(db, release) : null,
   ]);
-  const filtered = Boolean(filter || status || os || department || q || dateFilter || behind);
+  const filtered = Boolean(filter || status || os || department || q || dateFilter || behind || updateBehind);
   // Connection links keep the other filters.
-  const href = (conn?: string, rec = behind !== undefined) => {
+  const href = (conn?: string, rec = behind !== undefined, upd = updateBehind !== undefined) => {
     const sp = new URLSearchParams();
     if (conn) sp.set("connection", conn);
     if (rec) sp.set("recovery", "behind");
+    if (upd) sp.set("update", "behind");
     for (const [k, v] of Object.entries({ status, department, os, q, df: dateFilter?.fieldId, after: dateFilter?.after, before: dateFilter?.before })) if (v) sp.set(k, v);
     const qs = sp.toString();
     return qs ? `/devices?${qs}` : "/devices";
@@ -65,6 +70,7 @@ export default async function DevicesPage({ searchParams }: { searchParams: Prom
         <form className="search" action="/devices" method="get">
           {filter && <input type="hidden" name="connection" value={filter} />}
           {behind !== undefined && <input type="hidden" name="recovery" value="behind" />}
+          {updateBehind !== undefined && <input type="hidden" name="update" value="behind" />}
           <label>
             Search
             <input type="search" name="q" defaultValue={q} placeholder="Number, hostname, user, serial, custom text fields" style={{ minWidth: 300 }} />
@@ -136,6 +142,11 @@ export default async function DevicesPage({ searchParams }: { searchParams: Prom
           {recovery.enabled && (
             <Link href={href(filter, behind === undefined)} aria-current={behind !== undefined}>
               Recovery key behind ({recovery.behind})
+            </Link>
+          )}
+          {versions && (
+            <Link href={href(filter, behind !== undefined, updateBehind === undefined)} aria-current={updateBehind !== undefined}>
+              App out of date ({versions.outOfDate})
             </Link>
           )}
         </nav>

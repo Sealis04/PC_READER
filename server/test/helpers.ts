@@ -30,7 +30,7 @@ export async function prepareDatabase(): Promise<void> {
 }
 
 export async function resetDatabase(): Promise<void> {
-  await getDb().execute(sql`truncate table server_move_results, server_moves, recovery_key_access_log, recovery_keys, secret_access_log, device_field_values, custom_fields, app_settings, settings_unlock_attempts, it_pin_state, status_history, device_field_history, inventory_counters, device_requests, device_logs, network_logs, scans, components, assignments, devices, users restart identity cascade`);
+  await getDb().execute(sql`truncate table installer_download_log, app_release_files, app_releases, download_pin_state, server_move_results, server_moves, recovery_key_access_log, recovery_keys, secret_access_log, device_field_values, custom_fields, app_settings, settings_unlock_attempts, it_pin_state, status_history, device_field_history, inventory_counters, device_requests, device_logs, network_logs, scans, components, assignments, devices, users restart identity cascade`);
 }
 
 export function jsonRequest(path: string, body: unknown, headers: Record<string, string> = {}): Request {
@@ -67,9 +67,11 @@ export class Stream {
     this.reader = response.body!.getReader();
   }
 
-  static async open(token: string | null, version = "0.3.0-test"): Promise<Stream> {
+  // extra: the desktop app's client and os (M8).
+  static async open(token: string | null, version = "0.3.0-test", extra: { client?: string; os?: string } = {}): Promise<Stream> {
     const abort = new AbortController();
-    const req = new Request(`http://localhost/api/agent/events?agent_version=${encodeURIComponent(version)}`, {
+    const query = new URLSearchParams({ agent_version: version, ...extra });
+    const req = new Request(`http://localhost/api/agent/events?${query}`, {
       headers: token ? auth(token) : {},
       signal: abort.signal,
     });

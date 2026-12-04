@@ -7,6 +7,7 @@ import { errorResponse } from "@/lib/http";
 import { approvalFor } from "@/lib/it-pin";
 import { registerConnection, subscribe, subscribeBroadcast, type BroadcastKind } from "@/lib/notifier";
 import { pcHashForCurrent } from "@/lib/recovery-key";
+import { currentRelease, isBehind } from "@/lib/releases";
 import { moveForDevice } from "@/lib/server-move";
 import { expireStalePrompts } from "@/lib/requests";
 
@@ -31,11 +32,17 @@ export async function handleEvents(req: Request, db: Db): Promise<Response> {
   const device = await authenticateDevice(req, db);
   if (!device) return errorResponse(401, "unauthorized", "Missing, invalid or revoked device token");
 
-  const query = { agent_version: new URL(req.url).searchParams.get("agent_version") ?? undefined };
+  // The hello: agent_version always; client and os only from the desktop app (M8). Absent keys stay absent.
+  const params = new URL(req.url).searchParams;
+  const query = Object.fromEntries(
+    (["agent_version", "client", "os"] as const).flatMap((k) => (params.has(k) ? [[k, params.get(k)!]] : [])),
+  ) as { agent_version?: string; client?: string; os?: string };
   if (!validateEventsRequest(query)) {
     return errorResponse(400, "invalid_payload", "Query does not match events.request schema", formatErrors(validateEventsRequest.errors));
   }
 
+  // What this stream's app is, for update_available.
+  const hello = { agentVersion: query.agent_version ?? null, agentClient: query.client ?? null, agentOs: query.os ?? null };
   const connectionId = crypto.randomUUID();
   let cleanup: () => Promise<void> = async () => {};
 
@@ -105,7 +112,8 @@ export async function handleEvents(req: Request, db: Db): Promise<Response> {
       };
 
       // Server-wide news: the current recovery key's hash (on connect only when this PC has not
-      // acknowledged it; on rotation always), and the active server move until this PC reports it moved.
+      // acknowledged it; on rotation always), the active server move until this PC reports it moved, and
+      // the current desktop release when this stream's app is behind it.
       const announce = (kind: BroadcastKind, onConnect: boolean) => {
         chain = chain.then(async () => {
           if (closed) return;
@@ -118,6 +126,13 @@ export async function handleEvents(req: Request, db: Db): Promise<Response> {
           if (kind === "server_move") {
             const move = await moveForDevice(db, device.id);
             if (move) send(frame({ event: "server_moved", data: { move_id: move.id, url: move.url } }));
+          }
+          // M8: a Windows desktop app older than the current release (on connect and on upload).
+          if (kind === "update") {
+            const release = await currentRelease(db);
+            if (release && isBehind(hello, release)) {
+              send(frame({ event: "update_available", data: { version: release.version, size: release.size, sha256: release.sha256 } }));
+            }
           }
         }).catch(() => {
           // sent again on the next reconnect
@@ -132,12 +147,19 @@ export async function handleEvents(req: Request, db: Db): Promise<Response> {
       const now = new Date();
       await db
         .update(devices)
-        .set({ online: true, connectionId, connectedAt: now, lastSeenAt: now, agentVersion: query.agent_version })
+        .set({
+          online: true,
+          connectionId,
+          connectedAt: now,
+          lastSeenAt: now,
+          ...hello,
+        })
         .where(eq(devices.id, device.id));
       send(frame({ event: "hello", data: { heartbeat_seconds: HEARTBEAT_SECONDS } }));
       await flush(true);
       await announce("recovery_key", true);
       await announce("server_move", true);
+      await announce("update", true);
       timers.heartbeat = setInterval(() => send(encoder.encode(": heartbeat\n\n")), HEARTBEAT_SECONDS * 1000);
       req.signal.addEventListener("abort", () => void cleanup());
       if (req.signal.aborted) await cleanup();

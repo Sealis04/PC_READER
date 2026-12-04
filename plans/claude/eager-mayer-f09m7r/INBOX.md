@@ -18,7 +18,18 @@ See the repo `CLAUDE.md`. Go tests with `-count=1`; `bun run lint` and `bun run 
 
 ---
 
-## builder-1 — M8 desktop app updates + installer download (2026-12-04)
+## builder-1 — M8 round 2: local-only hardening (2026-12-04) — CURRENT TASK
+
+Round 1 (sections 1–4) is merged into `claude/eager-mayer-f09m7r`; its summary is under `### From builder-1 (M8)` below. Base your assigned branch on `origin/claude/eager-mayer-f09m7r` (it contains round 1). The owner runs **local-only first** (no tunnel: PCs and `/download` at `http://<LAN-IP>:3000`). Round 1 missed this amendment; implement it now, one commit each:
+
+1. **Global cap on wrong download PINs.** Without a proxy, `clientIp()` uses whatever `X-Forwarded-For` the caller sends (spoofable) or `unknown` (one shared bucket). A per-IP limit alone lets a LAN client brute-force the 6-digit PIN by rotating the header. Add a second limit for `POST /api/download`: at most 30 wrong PINs per 10 minutes across all callers; when reached, refuse every attempt (429, `reason` logged in `installer_download_log`) until the window passes. Show it on `/updates` ("Download page locked for N min after too many wrong PINs"). Keep the per-IP limit. Tests for both, including rotating `X-Forwarded-For`.
+2. **Docs/scripts for local mode.** README "Installer download page" and "Updating the desktop app": cover the LAN address as well as the tunnel; on the LAN the download is plain http (the hash check catches corruption, not a tampering device on the network) and guest Wi-Fi should be on a separate network. `setup.sh` / `setup.bat` closing notes show `http://<LAN-IP>:<port>/download` when there is no tunnel (twins: change both).
+
+Planner answers to your round-1 questions: keep 404/409 before the PIN check; keep the X-Forwarded-For fallback (the global cap covers it); token surviving "New PIN now" is fine; counting CLI/pre-0.3 PCs as out of date is fine; add a short M8 note to `docs/technical-spec.md`.
+
+**Done when:** `bun run lint` and `bun run test` pass. Push your branch, write `### From builder-1 (M8 round 2)` under the round-1 summary and stop. Do not fire the reviewer.
+
+## builder-1 — M8 round 1: desktop app updates + installer download (2026-12-04) — DONE
 
 Implement sections 1–4 of [`plans/m8-desktop-updates/plan.md`](../../m8-desktop-updates/plan.md) as separate commits, pushing after each. Section 1 changes `contracts/`: list the new schemas/events in your summary.
 
@@ -32,12 +43,30 @@ Keep in mind:
 
 **Done when:** `bun run lint` and `bun run test` pass locally (CI does not run on PRs) and the desktop module vets (`cd agent/desktop && GOOS=windows CGO_ENABLED=0 go vet ./`). Say what you could not verify. Write a summary under `### From builder-1 (M8)` below and stop. Do not fire the reviewer.
 
-### Amendment from the planner (2026-12-04, after you started)
+### From builder-1 (M8)
 
-The owner will run **local-only first** (no tunnel: PCs and the `/download` page at `http://<LAN-IP>:3000`). Two additions:
+**Status:** DONE (2026-12-04). Branch: `claude/beautiful-mendel-wwghn0` (from `claude/eager-mayer-f09m7r`), four commits, one per section. **Not pushed:** every `git push` from this session was refused by the session's permission check, so the commits exist only in this session's container. Someone needs to allow the push (or push the branch) and open the PR into `claude/eager-mayer-f09m7r`.
 
-1. **Global cap on wrong download PINs.** Without a proxy, `clientIp()` falls back to whatever `X-Forwarded-For` the caller sends (spoofable) or `unknown` (everyone shares one bucket). A per-IP limit alone then either lets a LAN client brute-force the 6-digit PIN by rotating the header, or lets one person lock everyone out. Add a second, global limit for `/api/download`: at most 30 wrong PINs per 10 minutes across all callers; when hit, refuse every attempt until the window passes (429) and show it on `/updates` ("Download page locked for N min after too many wrong PINs" + log rows). Keep the per-IP limit too. Test both.
-2. **Docs/scripts for local mode:** README "Installer download page" and "Updating the desktop app" cover both the LAN address and the tunnel; say that on the LAN the download is plain http (hash check catches corruption, not a tampering device on the network) and that guest Wi-Fi should be separate. Setup closing notes show `http://<LAN-IP>:<port>/download` when there is no tunnel.
+**Verified:** `bun run lint` (tsc + ESLint for every workspace, `go vet` + gofmt), `bun run test` (contracts 54, server 203, agent all packages), `GOOS=windows`/`darwin` `go vet ./...`, `cd agent/desktop && GOOS=windows CGO_ENABLED=0 go vet ./`, `next build` compiles every route (it then stops on Next's own version-advisory check, unrelated to M8). On a dev server: uploaded a fake `MZ` setup through `POST /api/dashboard/releases`, got the file through `/api/download` + `/api/download/file` with matching `Content-Length` / `X-Content-SHA256`, and checked `/updates` and `/download` (wrong PIN message, no dashboard nav) in Chromium.
+
+**Not verified (cannot run on Linux):** the Wails window (banner, Install, progress), `ShellExecuteW runas` and the UAC prompt, the NSIS setup replacing a running 0.2.x/0.3.0 app, the CI desktop job (`node -p` reads `productVersion` and stamps `-X main.version=… -X main.commit=…`), `setup.bat` (not runnable here; `setup.sh` passes `bash -n` only, not a real run). Start the **agent** workflow by hand on the branch to build the setup.
+
+**1. Versions, contracts, schema** — `wails.json` 0.3.0; CI stamps `main.version` = productVersion, `main.commit` = short sha; window shows `0.3.0 (abc1234)`. Desktop stream query adds `client=desktop&os=<GOOS>` (`events.Client.Desktop/OS`, `background.Runner.Desktop`); server stores `devices.agent_client` / `agent_os` (null for the CLI).
+Contract changes: `events.request` gains optional `client` (`desktop`) and `os` (`windows`|`darwin`); `events.message` gains `update_available { version, size, sha256 }` (strict semver, 1..64 MB, lowercase hex); new `agent-api/update-download.request.schema.json` `{ version, pin }` (`validateUpdateDownloadRequest`). Fixtures: `events/query-desktop.json`, `events/update-available.json`, `update-download/request.json`. Go: `payload.UpdateAvailable`, `payload.UpdateDownload`, contract names `events-request`, `update-download`.
+Migration `0009_eminent_mister_sinister.sql`: `app_releases`, `app_release_files`, `download_pin_state`, `installer_download_log`, enums `release_platform`, `download_log_reason`, `unlock_method` + `upload_release`, `install_update`.
+
+**2. Server** — `lib/releases.ts` (semver, `isBehind`, upload validation, `versionSummary`), `lib/step-pin.ts` (HMAC truncation + local-time steps, now used by `it-pin.ts` too; IT PINs are unchanged byte for byte), `lib/download-pin.ts`, `lib/download.ts`, `lib/dashboard-updates.ts`, `lib/agent/update.ts`; routes `api/agent/update/download`, `api/dashboard/releases` (raw body, version in `X-Release-Version`, PIN in `X-IT-PIN`), `api/dashboard/download-pin` (GET / POST rotate / PUT step), `api/download`, `api/download/file`; pages `/updates`, `/download`; nav component hides the dashboard links on `/download`; devices list filter `?update=behind` ("App out of date (N)"); `clientIp()` honours `CLIENT_IP_HEADER`. Tests: `server/test/updates.test.ts` (22).
+
+**3. Agent** — `internal/update` (Newer/Valid/Dir, `Downloader` with size + SHA-256 + header checks, deletes bad files and older setups, `run_windows.go` ShellExecuteW runas → `ErrCancelled`, `run_other.go` stub), `app.Service.DownloadUpdate`, `events.Client.OnUpdateAvailable`, `Runner.OnUpdateAvailable`, `bound/update.go` (`SetUpdateAvailable` ignores macOS / not newer, `Update`, `InstallUpdate`), shell + `main.js` banner. Tests in `internal/update`, `internal/events`, `internal/bound/update_test.go`.
+
+**4. Scripts and docs** — `setup.sh` / `setup.bat`: tunnel on → `CLIENT_IP_HEADER=cf-connecting-ip` (also added to an existing tunnel env file without it); closing notes add bypass `/download`, `/api/download*`, `/_next/static/*`. `docker-compose.yml` passes `CLIENT_IP_HEADER`; `.env.example`; README sections "Updating the desktop app" and "Installer download page"; agent README; CLAUDE.md.
+
+**For the planner to check / decide:**
+- Agent download order: 404 (no release) and 409 (not current) are answered *before* the PIN check, so a stale Install does not use up a PIN try. Swap if you prefer PIN first.
+- When `CLIENT_IP_HEADER` is set but a request lacks that header (a PC on the LAN address), `clientIp()` falls back to the old X-Forwarded-For logic instead of "unknown" (IA_Transactions returns "unknown").
+- A download token stays valid after "New PIN now" (it is signed with the secret, not the generation) until its 10 minutes end; it stops working when a newer release is uploaded (`release_changed`, the browser is sent back to `/download?error=…`).
+- "Out of date" counts registered Windows PCs of any client (CLI and pre-0.3 desktop included, since they need the manual install); `update_available` itself goes only to desktop+windows streams.
+- `docs/technical-spec.md` was not updated for M8.
 
 ## reviewer
 

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://pcreader.internal/contracts/agent-api/events.message.schema.json",
   "title": "GET /api/agent/events stream messages",
-  "description": "The JSON in the data: line of each event. Event 'hello' is sent first (the stream is open), event 'request' once per pending request (all pending ones on connect, new ones the moment they are queued). Event 'recovery_key' (M7) carries the current recovery key's PBKDF2 hash and version, never the key: sent on connect when the device has not acknowledged the current version, and to every open stream when the key rotates; the PC replaces its stored hash and posts /api/agent/recovery-key/ack. Event 'server_moved' (M7) tells the PC that IT moved the server to url: the PC checks the new address with GET /api/agent/me and its own token, reports the outcome with POST /api/agent/move-result to this (old) server, and switches only on success; it is sent on connect and to open streams while the move is active. Comment lines (': heartbeat') every ~25 s keep proxies from closing an idle stream and carry no data.",
+  "description": "The JSON in the data: line of each event. Event 'hello' is sent first (the stream is open), event 'request' once per pending request (all pending ones on connect, new ones the moment they are queued). Event 'recovery_key' (M7) carries the current recovery key's PBKDF2 hash and version, never the key: sent on connect when the device has not acknowledged the current version, and to every open stream when the key rotates; the PC replaces its stored hash and posts /api/agent/recovery-key/ack. Event 'server_moved' (M7) tells the PC that IT moved the server to url: the PC checks the new address with GET /api/agent/me and its own token, reports the outcome with POST /api/agent/move-result to this (old) server, and switches only on success; it is sent on connect and to open streams while the move is active. Comment lines (': heartbeat') every ~25 s keep proxies from closing an idle stream and carry no data. Event 'update_available' (M8) tells a Windows desktop app that is behind the current release that version is ready: size in bytes and the lowercase hex SHA-256 of the setup file. Sent on connect when the app is behind and to every open stream when IT uploads a release; the app offers Install, which needs the IT PIN (POST /api/agent/update/download).",
   "oneOf": [
     {
       "type": "object",
@@ -132,6 +132,46 @@
               "pattern": "^https?://[^\\s/?#]+(/[^\\s?#]*)?$",
               "maxLength": 2048,
               "description": "The new server address (scheme, host, optional port and path; no query or fragment, no trailing slash)."
+            }
+          }
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "event",
+        "data"
+      ],
+      "properties": {
+        "event": {
+          "const": "update_available"
+        },
+        "data": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "version",
+            "size",
+            "sha256"
+          ],
+          "properties": {
+            "version": {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$",
+              "maxLength": 32,
+              "description": "The current release (semver MAJOR.MINOR.PATCH)."
+            },
+            "size": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 67108864,
+              "description": "Size of the setup file in bytes (max 64 MB)."
+            },
+            "sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
             }
           }
         }

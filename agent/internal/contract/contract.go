@@ -48,6 +48,8 @@ func load() {
 		"move-result":      "agent-api/move-result.request.schema.json",
 		"me":               "agent-api/me.response.schema.json",
 		"ok":               "agent-api/ok.response.schema.json",
+		"events-request":   "agent-api/events.request.schema.json",
+		"update-download":  "agent-api/update-download.request.schema.json",
 	}
 	// Register every schema under its $id so cross-file $refs resolve offline.
 	for _, rel := range files {

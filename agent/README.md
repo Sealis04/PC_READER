@@ -28,6 +28,10 @@ Download the `pcreader-desktop` artifact from the latest successful **agent** wo
 3. Start at login points at the installed exe (the app rewrites the entry on every launch, so it follows the install folder). Do not run the app from Downloads on a real PC: use the setup, otherwise start-at-login points at Downloads.
 4. **Uninstall** closes the app, removes the program files, shortcuts and the start-at-login entry. It leaves `%AppData%\PCReader` (`config.json`, `log.db`) and the device token in Credential Manager (service `PCReader`, the `token-…` entries) so a reinstall keeps the registration. To remove them as well: delete the `%AppData%\PCReader` folder and the `PCReader` entries in *Credential Manager → Windows Credentials*. If the start-at-login entry is still there afterwards, run `pcreader-desktop.exe --remove-autostart` before uninstalling or delete the `PC_READER` value under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`.
 
+### Updates (Windows, Milestone 8)
+
+From 0.3.0 on, the desktop app updates itself when IT uploads a new setup on the dashboard (*App updates*): *My computer* shows **Version X is available**; **Install** asks for the IT PIN, downloads the setup from the server the PC already uses into `%LocalAppData%\PCReader\updates`, checks its size and SHA-256 and runs it with the admin prompt (IT approves). PCs on 0.2.x get 0.3.0 by hand once. The Mac app ignores updates for now. The code is `internal/update` (download and check, tested on any OS; `run_windows.go` is the only Windows-only part) and `internal/bound/update.go`.
+
 ### Install on Mac
 
 First launch on a Mac: unzip `pcreader-desktop-macos.zip` (the download may be zipped twice, unzip again), move `PC_READER.app` to `/Applications`, run `xattr -cr /Applications/PC_READER.app`, then open it and, if macOS still blocks it, choose *Open Anyway* in *System Settings → Privacy & Security*. To see errors, start the binary from Terminal: `/Applications/PC_READER.app/Contents/MacOS/pcreader-desktop`.

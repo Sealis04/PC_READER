@@ -52,6 +52,8 @@ services:
       DISPLAY_TIMEZONE: ${DISPLAY_TIMEZONE:-Asia/Manila}
       IT_PIN_SECRET: ${IT_PIN_SECRET:-}
       SECRETS_KEY: ${SECRETS_KEY:-}
+      # cf-connecting-ip behind the Cloudflare Tunnel (setup writes it); empty: X-Forwarded-For as before.
+      CLIENT_IP_HEADER: ${CLIENT_IP_HEADER:-}
     ports:
       # 0.0.0.0: PCs on the LAN connect directly. APP_BIND=127.0.0.1 keeps it to this computer
       # (and the tunnel, which reaches the app inside Docker as app:3000).
