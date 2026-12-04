@@ -2,10 +2,12 @@ package events
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -13,6 +15,7 @@ import (
 	"time"
 
 	"github.com/sealis04/pc_reader/agent/internal/api"
+	"github.com/sealis04/pc_reader/agent/internal/contract"
 	"github.com/sealis04/pc_reader/agent/internal/payload"
 )
 
@@ -231,6 +234,101 @@ func TestUnreadableRecoveryKeyEndsTheConnection(t *testing.T) {
 	c := &Client{Credentials: creds(srv.URL), Sleep: noSleep,
 		OnRecoveryKey: func(payload.RecoveryKey) { t.Error("bad key delivered") },
 		OnClosed:      func(_ bool, err error) { closedErr = err; cancel() }}
+	_ = c.Run(ctx)
+	if closedErr == nil || !strings.Contains(closedErr.Error(), "unreadable") {
+		t.Fatalf("closed with %v", closedErr)
+	}
+}
+
+func TestDesktopQueryNamesClientAndOS(t *testing.T) {
+	queries := make(chan map[string]any, 2)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := map[string]any{}
+		for k := range r.URL.Query() {
+			q[k] = r.URL.Query().Get(k)
+		}
+		queries <- q
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+
+	for _, c := range []*Client{
+		{Credentials: creds(srv.URL), Version: "0.3.0", Desktop: true, OS: "windows"},
+		{Credentials: creds(srv.URL), Version: "0.2.0+abc1234"},
+	} {
+		ctx, cancel := context.WithCancel(context.Background())
+		c.Sleep = func(context.Context, time.Duration) error { cancel(); return ctx.Err() }
+		_ = c.Run(ctx)
+	}
+	desktop, cli := <-queries, <-queries
+	if desktop["client"] != "desktop" || desktop["os"] != "windows" || desktop["agent_version"] != "0.3.0" {
+		t.Fatalf("desktop query = %v", desktop)
+	}
+	if _, ok := cli["client"]; ok || cli["os"] != nil || cli["agent_version"] != "0.2.0+abc1234" {
+		t.Fatalf("cli query = %v", cli)
+	}
+	for _, q := range []map[string]any{desktop, cli} {
+		if err := contract.Validate("events-request", q); err != nil {
+			t.Fatalf("query %v breaks the contract: %v", q, err)
+		}
+	}
+}
+
+func TestUpdateTypesMatchTheContract(t *testing.T) {
+	ev := payload.UpdateAvailable{Version: "0.3.0", Size: 9437184, SHA256: strings.Repeat("ab", 32)}
+	if err := contract.Validate("events-message", map[string]any{"event": "update_available", "data": ev}); err != nil {
+		t.Fatalf("update_available: %v", err)
+	}
+	if err := contract.Validate("update-download", payload.UpdateDownload{Version: "0.3.0", PIN: "483920"}); err != nil {
+		t.Fatalf("update-download: %v", err)
+	}
+	if err := contract.Validate("update-download", payload.UpdateDownload{Version: "0.3.0"}); err == nil {
+		t.Fatal("update-download without a PIN passed")
+	}
+}
+
+func TestUpdateAvailableEvent(t *testing.T) {
+	fixture, err := os.ReadFile(contract.Fixture("events/update-available.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var msg struct {
+		Data any `json:"data"`
+	}
+	if err := json.Unmarshal(fixture, &msg); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := json.Marshal(msg.Data) // one line, as the server sends it
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "event: hello\ndata: {\"heartbeat_seconds\":25}\n\n")
+		fmt.Fprintf(w, "event: update_available\ndata: %s\n\n", data)
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	}))
+	defer srv.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	var got payload.UpdateAvailable
+	c := &Client{Credentials: creds(srv.URL), Sleep: noSleep, OnUpdateAvailable: func(u payload.UpdateAvailable) { got = u; cancel() },
+		OnClosed: func(_ bool, err error) { t.Errorf("closed: %v", err); cancel() }}
+	_ = c.Run(ctx)
+	if got.Version != "0.3.0" || got.Size != 9437184 || len(got.SHA256) != 64 {
+		t.Fatalf("update = %+v", got)
+	}
+}
+
+func TestUnreadableUpdateEndsTheConnection(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "event: hello\ndata: {\"heartbeat_seconds\":25}\n\nevent: update_available\ndata: {\"version\":\"0.3.0\",\"size\":0}\n\n")
+	}))
+	defer srv.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	var closedErr error
+	c := &Client{Credentials: creds(srv.URL), Sleep: noSleep,
+		OnUpdateAvailable: func(payload.UpdateAvailable) { t.Error("bad update delivered") },
+		OnClosed:          func(_ bool, err error) { closedErr = err; cancel() }}
 	_ = c.Run(ctx)
 	if closedErr == nil || !strings.Contains(closedErr.Error(), "unreadable") {
 		t.Fatalf("closed with %v", closedErr)

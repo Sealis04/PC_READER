@@ -1,0 +1,2 @@
+ALTER TYPE "public"."download_log_reason" ADD VALUE 'download_locked' BEFORE 'no_release';--> statement-breakpoint
+CREATE INDEX "installer_download_log_reason_idx" ON "installer_download_log" USING btree ("reason","created_at");

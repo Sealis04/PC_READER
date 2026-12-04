@@ -75,6 +75,15 @@ type App struct {
 	promptPending         bool   // IT asked the user to confirm their details
 	// confirm is IT's approval from the latest "confirm details" request: one save without the PIN.
 	confirm *payload.ConfirmApproval
+
+	// upd is the desktop update the server announced (M8), see update.go.
+	upd updateState
+	// OnUpdateProgress is called (when set) as an update downloads, so the shell can tell the window.
+	OnUpdateProgress func()
+	// goos, runSetup and updateDir are runtime.GOOS, update.Run and update.Dir() unless a test sets them.
+	goos      string
+	runSetup  func(path string) error
+	updateDir string
 }
 
 func New(svc *app.Service, version string) *App {

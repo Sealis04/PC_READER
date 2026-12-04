@@ -205,6 +205,8 @@ APP_BIND=$APP_BIND
 # https address of the Cloudflare Tunnel, if any (shown at the end of setup).
 PUBLIC_URL=$PUBLIC_URL
 CLOUDFLARE_TUNNEL_TOKEN=$CLOUDFLARE_TUNNEL_TOKEN
+# The header that carries the caller's address (rate limits, logs). cf-connecting-ip with the tunnel.
+CLIENT_IP_HEADER=$CLIENT_IP_HEADER
 EOF
   )
 }
@@ -357,9 +359,12 @@ ask_tunnel() {
   done
   setenv PUBLIC_URL "$url" || return 1
   setenv CLOUDFLARE_TUNNEL_TOKEN "$token" || return 1
+  # Cloudflare sets CF-Connecting-IP itself, so rate limits see the real caller behind the tunnel.
+  setenv CLIENT_IP_HEADER cf-connecting-ip || return 1
   say "Saved the tunnel settings."
 }
 
+# lan_addresses [path]  -> one http://<LAN-IP>:<port>[path] line per LAN address
 lan_addresses() {
   local ips=""
   if command -v hostname >/dev/null 2>&1 && hostname -I >/dev/null 2>&1; then
@@ -370,7 +375,7 @@ lan_addresses() {
   local ip
   for ip in $ips; do
     case "$ip" in 127.*|169.254.*|172.1[7-9].*|172.2[0-9].*|172.3[01].*|*:*) continue ;; esac
-    say "  http://$ip:$APP_PORT"
+    say "  http://$ip:$APP_PORT${1:-}"
   done
 }
 
@@ -447,7 +452,7 @@ else
 
   keys
   POSTGRES_PASSWORD=$(randhex 24)
-  APP_BIND=0.0.0.0 PUBLIC_URL="" CLOUDFLARE_TUNNEL_TOKEN=""
+  APP_BIND=0.0.0.0 PUBLIC_URL="" CLOUDFLARE_TUNNEL_TOKEN="" CLIENT_IP_HEADER=""
   write_env || failed
   say ""
   say "Wrote $ENVFILE with a new random database password."
@@ -476,6 +481,10 @@ if [ -z "$(readenv ENROLLMENT_KEY "")" ]; then
 fi
 PROFILE=()
 [ -n "$(readenv CLOUDFLARE_TUNNEL_TOKEN "")" ] && PROFILE=(--profile tunnel)
+# An env file from before M8 with the tunnel on: read the caller's address from Cloudflare's header.
+if [ ${#PROFILE[@]} -gt 0 ] && ! grep -q '^CLIENT_IP_HEADER=' "$ENVFILE"; then
+  setenv CLIENT_IP_HEADER cf-connecting-ip || failed
+fi
 PROFILE_TXT="${PROFILE[*]:-}"
 
 say ""
@@ -514,6 +523,17 @@ if [ "$APP_BIND" != 127.0.0.1 ]; then
 fi
 [ -n "$PUBLIC_URL" ] && say "Through the tunnel: $PUBLIC_URL"
 say ""
+if [ ${#PROFILE[@]} -eq 0 ] && [ "$APP_BIND" != 127.0.0.1 ]; then
+  say "Installer download page for new PCs (needs the download PIN shown on App updates):"
+  lan_addresses /download
+  say "This is plain http on the LAN: the app's hash check catches a damaged file, not"
+  say "a device on the network that tampers with it. Keep guest Wi-Fi on a separate network."
+  say ""
+elif [ -n "$PUBLIC_URL" ]; then
+  say "Installer download page for new PCs (needs the download PIN shown on App updates):"
+  say "  $PUBLIC_URL/download"
+  say ""
+fi
 say "Setting up a PC: install the desktop app, enter the server address above,"
 say "the recovery key (dashboard Settings > Recovery key > Show key; on a new"
 say "database it is ENROLLMENT_KEY in $ENVFILE) and the current IT PIN"
@@ -557,7 +577,9 @@ else
   say "   should show HEALTHY."
   say " - Put a Cloudflare Access application on the hostname: the dashboard has no"
   say "   login and shows the IT PIN. Add a Bypass policy for the paths PCs use:"
-  say "   /api/agent/* and /api/branding* (they carry their own token / are public)."
+  say "   /api/agent/* and /api/branding* (they carry their own token / are public),"
+  say "   and for the installer page: /download, /api/download* and /_next/static/*"
+  say "   (the page and file need the download PIN shown on App updates)."
   say " - This server must stay awake, or Cloudflare shows error 1033."
 fi
 say ""

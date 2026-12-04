@@ -1,0 +1,8 @@
+{
+  "event": "update_available",
+  "data": {
+    "version": "0.3.0",
+    "size": 9437184,
+    "sha256": "4f8b2c1d9e0a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c"
+  }
+}

@@ -27,7 +27,7 @@ By hand instead: `cp .env.example .env`, set `ENROLLMENT_KEY` and `POSTGRES_PASS
 
 Open http://localhost:3000. Other computers on the same network use `http://<this computer's IP>:3000` (allow the port through the firewall). It uses plain HTTP and has no dashboard login, so run it only on a trusted network.
 
-**Cloudflare Tunnel (optional).** Setup can add one (`--profile tunnel`, public hostname → Service HTTP `app:3000`) so PCs outside the office reach the server over https. Because anyone who opens the dashboard can read the IT PIN, put a **Cloudflare Access** application on the hostname and add a Bypass policy only for the paths PCs use: `/api/agent/*` (device token, or enrollment key + PIN at signup) and `/api/branding*` (public).
+**Cloudflare Tunnel (optional).** Setup can add one (`--profile tunnel`, public hostname → Service HTTP `app:3000`) so PCs outside the office reach the server over https. Because anyone who opens the dashboard can read the IT PIN, put a **Cloudflare Access** application on the hostname and add a Bypass policy only for the paths PCs use: `/api/agent/*` (device token, or enrollment key + PIN at signup) and `/api/branding*` (public). For the installer download page also bypass `/download`, `/api/download*` and `/_next/static/*` (the page's scripts and styles); the page and the file need the download PIN. With the tunnel on, setup writes `CLIENT_IP_HEADER=cf-connecting-ip` so per-IP limits and logs see the real caller (Cloudflare sets that header itself); without it the server uses the first `X-Forwarded-For` address as before.
 
 ## Develop
 
@@ -106,6 +106,22 @@ Give the server a stable address from the start: a name such as `pcreader.office
 
 A PC that misses the move entirely (off for the whole time, then the old address is gone) can be pointed at the new address in its Settings, offline, with the recovery key it holds (shown on its device page). `setup.bat` / `setup.sh` ask for confirmation before a production re-run changes `APP_PORT`, because that cuts off every PC.
 
+## Updating the desktop app (Milestone 8)
+
+Windows only for now; the Mac app ignores updates, and the CLI is not updated this way.
+
+- **One version source:** `agent/desktop/wails.json` `productVersion` (semver `MAJOR.MINOR.PATCH`, `0.3.0` since M8). CI stamps exactly that as the app's version and the short commit separately; the window shows `0.3.0 (abc1234)`. Bump `productVersion` for every release you upload.
+- **First rollout:** PCs on 0.2.x have no updater. Install 0.3.0 by hand once (run the setup over the old one; the registration is kept). From then on updates come through the app.
+- **Upload:** dashboard **App updates** (`/updates`): version, the `PC_READER-setup.exe` from the `pcreader-desktop` artifact, and the current IT PIN. The version must be higher than the current one, the file must be a Windows program (`MZ`) of at most 64 MB; the server computes size and SHA-256. The highest version is current. Releases are stored in PostgreSQL (`app_releases` + `app_release_files`) and never deleted.
+- **What PCs see:** every open Windows desktop app that is behind gets `update_available { version, size, sha256 }` at once, and the others when they connect (the desktop app's stream says `client=desktop&os=windows`; versions like `0.2.0+abc1234` count as `0.2.0`, unknown ones as behind). *My computer* shows **Version X is available** with **Install**.
+- **Install:** needs the IT PIN (method `install_update`). The app downloads the setup from the server address it already uses (`POST /api/agent/update/download`) into `%LocalAppData%\PCReader\updates`, checks size and SHA-256 (a file that fails is deleted), and starts it with the Windows admin prompt; IT approves it on standard accounts. The setup closes the app and offers to start it again. Declining the prompt shows *Installation cancelled*.
+- **Overview:** `/updates` lists PCs by version with **Out of date (N)**; the device list has the same filter (*App out of date*).
+- **Transport:** the app downloads from whatever address the PC already uses. **Local-only** (no tunnel): that is `http://<LAN-IP>:3000` (or your `APP_PORT`), plain http. The size and SHA-256 check catches a damaged download, not a device on the network that swaps the file and the hash in transit (the setup is not signed yet), so keep PCs on a trusted office network and guest Wi-Fi on a separate network. **With the Cloudflare Tunnel** the download is https; PCs still on the LAN address can be moved there with *Settings → Server address* (M7).
+
+## Installer download page (Milestone 8)
+
+A new PC gets the installer from **`/download`** (public, no dashboard): `http://<LAN-IP>:3000/download` (or your `APP_PORT`) when the server is local-only, `https://<tunnel hostname>/download` with the Cloudflare Tunnel; `setup.sh` / `setup.bat` print the right address at the end. It asks for the **download PIN**, which is not the IT PIN. `/updates` shows it with the time left, lets IT pick how often it changes (**1 h** default, **8 h**, **24 h**, in `DISPLAY_TIMEZONE`) and **New PIN now**. A correct PIN returns a link valid for 10 minutes and bound to the current release (`POST /api/download` → `GET /api/download/file?token=…`; the PIN is never in a URL). Five wrong PINs per minute per client IP are refused. Without a proxy in front the client IP comes from the caller's own `X-Forwarded-For` (or is `unknown`), which anyone on the LAN can change, so there is also a global limit: after **30 wrong PINs in 10 minutes from all callers together** every attempt, the right PIN included, is refused (`429 download_locked`) until the window passes, and `/updates` shows "Download page locked for N min after too many wrong PINs". Every try and download is appended to `installer_download_log` (never the PIN or link; refused tries during a lock as `download_locked`). On the LAN the page and the file are plain http: the setup's SHA-256 shown on the page catches a damaged file, not a device on the network that tampers with it, so keep guest Wi-Fi on a separate network; behind the tunnel they are https. The installer alone cannot register a PC: that still needs the recovery key and the IT PIN. With Cloudflare Access, add the bypass paths listed under *Run the server*.
+
 ## The hourly IT PIN: the desktop app is view-only without it (Milestone 5)
 
 **What users can do without the IT PIN: view only.** The person at the PC can open *My computer* and *Full details*. Everything else needs IT's approval, usually the current PIN typed by IT: **Report now** (window button and tray item), **signup** (and `pcreader register --pin`), **Update my details** and **Settings**. Work the dashboard asks for (*Scan now*, *Send logs*) needs no PIN.
@@ -118,6 +134,7 @@ A PC that misses the move entirely (off for the whole time, then the old address
 | `PUT /api/agent/user` | `it_pin`, or `confirm` (request id + approval code of an open "confirm details" request, same employee ID): `403 approval_invalid` when used, expired or wrong, `403 pin_required` for a different employee ID |
 | `POST /api/agent/scans` | `it_pin` required when `scan_type` is `manual`; `scheduled`, `startup` and `on_demand` need none |
 | `POST /api/agent/settings-unlock` | `pin` (Settings) |
+| `POST /api/agent/update/download` | `pin` required (Install an app update, M8) |
 
 A wrong or old PIN is `403 wrong_pin`; 5 wrong PINs per device (per IP at signup) within a minute are `429 too_many_attempts`, across all of these (wrong approval codes count too). Every checked attempt is appended to `settings_unlock_attempts` with its method (Signup, Update my details, Confirm details (IT request), Report now, Settings) and the device page lists the recent ones. There is no offline fallback for these actions (only Settings can use the enrollment key): offline, the app says "Can't reach the server. Try again when this computer is online."
 

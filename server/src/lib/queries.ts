@@ -1,5 +1,5 @@
 import type { ScanPayload } from "@pcreader/contracts";
-import { and, asc, desc, eq, exists, gte, ilike, isNull, lt, lte, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, exists, gte, ilike, isNotNull, isNull, lt, lte, or, sql, type SQL } from "drizzle-orm";
 import type { Db } from "@/db";
 import {
   assignments,
@@ -19,6 +19,7 @@ import {
 } from "@/db/schema";
 import { STALE_MS, type ConnectionState } from "@/lib/format";
 import { behindCondition } from "@/lib/recovery-key";
+import { isVersionBehind } from "@/lib/releases";
 
 export interface DeviceListFilters {
   connection?: ConnectionState;
@@ -32,6 +33,8 @@ export interface DeviceListFilters {
   dateField?: { fieldId: string; after?: string; before?: string };
   // Registered devices holding an older or unknown recovery key than this (the current) version.
   recoveryBehind?: number;
+  // M8: registered Windows PCs whose agent version is older than this (the current release) or unknown.
+  updateBehind?: string;
 }
 
 function dateCondition(db: Db, f: DeviceListFilters["dateField"]): SQL | undefined {
@@ -93,8 +96,9 @@ export async function listDevices(db: Db, filters: DeviceListFilters = {}, now =
       : undefined,
     dateCondition(db, filters.dateField),
     filters.recoveryBehind !== undefined ? behindCondition(filters.recoveryBehind) : undefined,
+    filters.updateBehind !== undefined ? and(isNotNull(devices.tokenHash), eq(devices.osType, "windows")) : undefined,
   ];
-  return db
+  const rows = await db
     .select({
       id: devices.id,
       hostname: devices.hostname,
@@ -119,6 +123,9 @@ export async function listDevices(db: Db, filters: DeviceListFilters = {}, now =
     .leftJoin(users, eq(users.id, assignments.userId))
     .where(and(...conditions))
     .orderBy(asc(devices.hostname));
+  // Versions compare as semver, which SQL cannot do; the list is small.
+  const current = filters.updateBehind;
+  return current === undefined ? rows : rows.filter((r) => isVersionBehind(r.agentVersion, current));
 }
 
 // Departments of currently assigned users, for the list's department filter.

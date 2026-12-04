@@ -72,6 +72,19 @@ describe("GET /api/agent/events", () => {
     await s.close();
   });
 
+  test("stores the desktop app's client and OS; the CLI clears them", async () => {
+    const { token, deviceId } = await registerDevice();
+    const desktop = await Stream.open(token, "0.3.0", { client: "desktop", os: "windows" });
+    await desktop.next();
+    expect(await getDevice(deviceId)).toMatchObject({ agentVersion: "0.3.0", agentClient: "desktop", agentOs: "windows" });
+    await desktop.close();
+    const cli = await Stream.open(token, "0.2.0+abc1234");
+    await cli.next();
+    expect(await getDevice(deviceId)).toMatchObject({ agentVersion: "0.2.0+abc1234", agentClient: null, agentOs: null });
+    await cli.close();
+    expect((await Stream.open(token, "0.3.0", { client: "desktop", os: "linux" })).response.status).toBe(400);
+  });
+
   test("sends every pending request on connect and marks them delivered", async () => {
     const { token, deviceId } = await registerDevice();
     await queueRequest(getDb(), deviceId, "scan_now");

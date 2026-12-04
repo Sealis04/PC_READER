@@ -165,8 +165,11 @@ jobs:
           flags=""
           [ "${{ matrix.name }}" = windows ] && flags="-nsis"
           [ "${{ matrix.name }}" = windows ] && export PATH="$PATH:/c/Program Files (x86)/NSIS"
+          # One version source: wails.json productVersion (the server compares it for updates);
+          # the commit is stamped separately and only shown in the window.
+          version=$(node -p "require('./wails.json').info.productVersion")
           wails build -clean $flags -platform ${{ matrix.platform }} \
-            -ldflags "-X main.version=0.2.0+${GITHUB_SHA::7}"
+            -ldflags "-X main.version=$version -X main.commit=${GITHUB_SHA::7}"
           ls -lR build/bin
       - name: Launch smoke test (must still be running after 15 s)
         # The macOS tray crash (NSStatusItem created off the main thread) only shows at runtime.

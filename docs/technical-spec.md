@@ -246,6 +246,8 @@ The web app and database run on one internal server; desktop installers are dist
 **Updates**
 
 - Updates are rare and installed manually by IT. The check-in reports the agent version, so the dashboard shows which machines run older versions.
+- **M8 (Windows desktop app):** IT uploads a new setup on the dashboard's *App updates* page (IT PIN; releases append-only, highest version current). Desktop apps that are behind get `update_available` over their event stream; *Install* needs the IT PIN, downloads from the server the PC already uses, checks size and SHA-256 and starts the setup with the Windows admin prompt. The CLI, pre-0.3 apps and macOS are still updated by hand; the dashboard counts them as out of date.
+- **M8 installer page:** a public `/download` page serves the current setup to anyone with the download PIN (separate from the IT PIN, refreshed every 1, 8 or 24 hours). Limits: 5 wrong PINs per minute per client IP and 30 wrong PINs per 10 minutes across all callers (the client IP is spoofable without a proxy). Local-only servers serve it over plain http on the LAN, where the hash check catches corruption but not tampering; the Cloudflare Tunnel gives https. Details: README "Updating the desktop app" and "Installer download page".
 
 ## Open questions
 

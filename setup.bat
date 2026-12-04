@@ -95,6 +95,7 @@ call :randhex 24 POSTGRES_PASSWORD || goto :failed
 set "APP_BIND=0.0.0.0"
 set "PUBLIC_URL="
 set "CLOUDFLARE_TUNNEL_TOKEN="
+set "CLIENT_IP_HEADER="
 call :write_env || goto :failed
 echo.
 echo Wrote %ENVFILE% with a new random database password.
@@ -131,6 +132,10 @@ set "ENROLLMENT_KEY="
 set "PROFILE="
 call :readenv CLOUDFLARE_TUNNEL_TOKEN ""
 if defined CLOUDFLARE_TUNNEL_TOKEN set "PROFILE=--profile tunnel"
+rem An env file from before M8 with the tunnel on: read the caller's address from Cloudflare's header.
+if defined PROFILE (
+  findstr /b /c:"CLIENT_IP_HEADER=" "%ENVFILE%" >nul 2>&1 || call :setenv CLIENT_IP_HEADER "cf-connecting-ip" || goto :failed
+)
 set "CLOUDFLARE_TUNNEL_TOKEN="
 
 echo.
@@ -169,6 +174,20 @@ if not "%APP_BIND%"=="127.0.0.1" (
 )
 if defined PUBLIC_URL echo Through the tunnel: %PUBLIC_URL%
 echo.
+if defined PROFILE goto :download_page_tunnel
+if "%APP_BIND%"=="127.0.0.1" goto :download_page_done
+echo Installer download page for new PCs ^(needs the download PIN shown on App updates^):
+powershell -NoProfile -Command "Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -notlike '127.*' -and $_.IPAddress -notlike '169.254.*' -and $_.InterfaceAlias -notlike 'vEthernet*' } | ForEach-Object { '  http://' + $_.IPAddress + ':%APP_PORT%/download' }"
+echo This is plain http on the LAN: the app's hash check catches a damaged file, not
+echo a device on the network that tampers with it. Keep guest Wi-Fi on a separate network.
+echo.
+goto :download_page_done
+:download_page_tunnel
+if not defined PUBLIC_URL goto :download_page_done
+echo Installer download page for new PCs ^(needs the download PIN shown on App updates^):
+echo   %PUBLIC_URL%/download
+echo.
+:download_page_done
 echo Setting up a PC: install the desktop app, enter the server address above,
 echo the recovery key ^(dashboard Settings ^> Recovery key ^> Show key; on a new
 echo database it is ENROLLMENT_KEY in %ENVFILE%^) and the current IT PIN
@@ -223,7 +242,9 @@ echo  - The public hostname must point to Service HTTP, URL app:3000. The tunnel
 echo    should show HEALTHY.
 echo  - Put a Cloudflare Access application on the hostname: the dashboard has no
 echo    login and shows the IT PIN. Add a Bypass policy for the paths PCs use:
-echo    /api/agent/* and /api/branding* ^(they carry their own token / are public^).
+echo    /api/agent/* and /api/branding* ^(they carry their own token / are public^),
+echo    and for the installer page: /download, /api/download* and /_next/static/*
+echo    ^(the page and file need the download PIN shown on App updates^).
 echo  - This PC must stay awake, or Cloudflare shows error 1033.
 echo.
 exit /b 0
@@ -366,6 +387,8 @@ rem Writes %ENVFILE% from the variables set above. Never echoed to the screen.
   echo # https address of the Cloudflare Tunnel, if any ^(shown at the end of setup^).
   echo PUBLIC_URL=!PUBLIC_URL!
   echo CLOUDFLARE_TUNNEL_TOKEN=!CLOUDFLARE_TUNNEL_TOKEN!
+  echo # The header that carries the caller's address ^(rate limits, logs^). cf-connecting-ip with the tunnel.
+  echo CLIENT_IP_HEADER=!CLIENT_IP_HEADER!
 ) || exit /b 1
 exit /b 0
 
@@ -601,6 +624,8 @@ if /i not "!TUNNEL_URL:~0,8!"=="https://" (
 call :ask_required TUNNEL_TOKEN "Tunnel token, saved only in %ENVFILE%"
 call :setenv PUBLIC_URL "!TUNNEL_URL!" || exit /b 1
 call :setenv CLOUDFLARE_TUNNEL_TOKEN "!TUNNEL_TOKEN!" || exit /b 1
+rem Cloudflare sets CF-Connecting-IP itself, so rate limits see the real caller behind the tunnel.
+call :setenv CLIENT_IP_HEADER "cf-connecting-ip" || exit /b 1
 set "TUNNEL_TOKEN="
 cls
 echo Saved the tunnel settings ^(screen cleared so the token is not left on it^).

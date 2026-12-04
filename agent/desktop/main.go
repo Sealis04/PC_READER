@@ -34,8 +34,21 @@ import (
 //go:embed all:frontend/dist
 var assets embed.FS
 
-// version is set at build time with -ldflags "-X main.version=...".
-var version = "0.1.0-dev"
+// version and commit are set at build time with -ldflags "-X main.version=... -X main.commit=...".
+// version is wails.json's productVersion (semver, what the server compares for updates); commit is the
+// short git hash, shown next to it in the window only.
+var (
+	version = "0.1.0-dev"
+	commit  = ""
+)
+
+// displayVersion is "0.3.0 (abc1234)", or just the version for a build without a commit.
+func displayVersion() string {
+	if commit == "" {
+		return version
+	}
+	return version + " (" + commit + ")"
+}
 
 // removeAutostartFlag removes the start-at-login entry and exits (for testing: see agent/README.md).
 const removeAutostartFlag = "--remove-autostart"
@@ -131,6 +144,7 @@ func (s *shell) startRunner() {
 		Svc:     s.svc,
 		Log:     s.log,
 		Version: version,
+		Desktop: true,
 		OnStatus: func(st background.Status) {
 			s.tray.SetStatus(st.Label())
 			s.app.SetConnection(string(st), st.Label())
@@ -147,6 +161,12 @@ func (s *shell) startRunner() {
 		OnRecoveryKey: func() { s.emit("recovery-key") },
 		// The address changed (IT's server move); the connection to the new one follows.
 		OnMoved: func() { s.emit("connection") },
+		// A newer release (Windows only; bound ignores it on macOS): the window shows the Install banner.
+		OnUpdateAvailable: func(u payload.UpdateAvailable) {
+			if s.app.SetUpdateAvailable(u) {
+				s.emit("update")
+			}
+		},
 	}
 	go func() { _ = r.Run(ctx) }()
 }
@@ -176,8 +196,9 @@ func main() {
 	s := &shell{svc: svc, log: openLog()}
 	defer s.log.Close()
 	svc.Log = func(level, category, message string) { _ = s.log.Add(level, category, message) }
-	s.app = bound.New(svc, version)
+	s.app = bound.New(svc, displayVersion())
 	s.app.OnReady = s.ready
+	s.app.OnUpdateProgress = func() { s.emit("update") }
 	s.tray = newTray(s.showWindow, s.reportNow)
 
 	err := wails.Run(&options.App{

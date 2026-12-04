@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { getDb } from "@/db";
 import { safeBranding } from "@/lib/settings";
+import { DashboardNav } from "./_components/dashboard-nav";
 import "./globals.css";
 
 // The agency name and logo come from the database (dashboard Settings), so nothing is prerendered.
@@ -30,12 +31,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
               )}
               {name}
             </Link>
-            <nav>
-              <Link href="/devices">Devices</Link>
-              <Link href="/it-pin">IT PIN</Link>
-              <Link href="/fields">Fields</Link>
-              <Link href="/settings">Settings</Link>
-            </nav>
+            <DashboardNav />
           </div>
         </header>
         <main>{children}</main>
