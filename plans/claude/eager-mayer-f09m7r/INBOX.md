@@ -32,6 +32,13 @@ Keep in mind:
 
 **Done when:** `bun run lint` and `bun run test` pass locally (CI does not run on PRs) and the desktop module vets (`cd agent/desktop && GOOS=windows CGO_ENABLED=0 go vet ./`). Say what you could not verify. Write a summary under `### From builder-1 (M8)` below and stop. Do not fire the reviewer.
 
+### Amendment from the planner (2026-12-04, after you started)
+
+The owner will run **local-only first** (no tunnel: PCs and the `/download` page at `http://<LAN-IP>:3000`). Two additions:
+
+1. **Global cap on wrong download PINs.** Without a proxy, `clientIp()` falls back to whatever `X-Forwarded-For` the caller sends (spoofable) or `unknown` (everyone shares one bucket). A per-IP limit alone then either lets a LAN client brute-force the 6-digit PIN by rotating the header, or lets one person lock everyone out. Add a second, global limit for `/api/download`: at most 30 wrong PINs per 10 minutes across all callers; when hit, refuse every attempt until the window passes (429) and show it on `/updates` ("Download page locked for N min after too many wrong PINs" + log rows). Keep the per-IP limit too. Test both.
+2. **Docs/scripts for local mode:** README "Installer download page" and "Updating the desktop app" cover both the LAN address and the tunnel; say that on the LAN the download is plain http (hash check catches corruption, not a tampering device on the network) and that guest Wi-Fi should be separate. Setup closing notes show `http://<LAN-IP>:<port>/download` when there is no tunnel.
+
 ## reviewer
 
 (not used for M8)
