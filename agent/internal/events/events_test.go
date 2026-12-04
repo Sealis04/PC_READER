@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/sealis04/pc_reader/agent/internal/api"
+	"github.com/sealis04/pc_reader/agent/internal/contract"
 	"github.com/sealis04/pc_reader/agent/internal/payload"
 )
 
@@ -234,5 +235,52 @@ func TestUnreadableRecoveryKeyEndsTheConnection(t *testing.T) {
 	_ = c.Run(ctx)
 	if closedErr == nil || !strings.Contains(closedErr.Error(), "unreadable") {
 		t.Fatalf("closed with %v", closedErr)
+	}
+}
+
+func TestDesktopQueryNamesClientAndOS(t *testing.T) {
+	queries := make(chan map[string]any, 2)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := map[string]any{}
+		for k := range r.URL.Query() {
+			q[k] = r.URL.Query().Get(k)
+		}
+		queries <- q
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+
+	for _, c := range []*Client{
+		{Credentials: creds(srv.URL), Version: "0.3.0", Desktop: true, OS: "windows"},
+		{Credentials: creds(srv.URL), Version: "0.2.0+abc1234"},
+	} {
+		ctx, cancel := context.WithCancel(context.Background())
+		c.Sleep = func(context.Context, time.Duration) error { cancel(); return ctx.Err() }
+		_ = c.Run(ctx)
+	}
+	desktop, cli := <-queries, <-queries
+	if desktop["client"] != "desktop" || desktop["os"] != "windows" || desktop["agent_version"] != "0.3.0" {
+		t.Fatalf("desktop query = %v", desktop)
+	}
+	if _, ok := cli["client"]; ok || cli["os"] != nil || cli["agent_version"] != "0.2.0+abc1234" {
+		t.Fatalf("cli query = %v", cli)
+	}
+	for _, q := range []map[string]any{desktop, cli} {
+		if err := contract.Validate("events-request", q); err != nil {
+			t.Fatalf("query %v breaks the contract: %v", q, err)
+		}
+	}
+}
+
+func TestUpdateTypesMatchTheContract(t *testing.T) {
+	ev := payload.UpdateAvailable{Version: "0.3.0", Size: 9437184, SHA256: strings.Repeat("ab", 32)}
+	if err := contract.Validate("events-message", map[string]any{"event": "update_available", "data": ev}); err != nil {
+		t.Fatalf("update_available: %v", err)
+	}
+	if err := contract.Validate("update-download", payload.UpdateDownload{Version: "0.3.0", PIN: "483920"}); err != nil {
+		t.Fatalf("update-download: %v", err)
+	}
+	if err := contract.Validate("update-download", payload.UpdateDownload{Version: "0.3.0"}); err == nil {
+		t.Fatal("update-download without a PIN passed")
 	}
 }

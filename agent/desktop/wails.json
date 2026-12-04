@@ -8,7 +8,7 @@
   "info": {
     "companyName": "PC_READER",
     "productName": "PC_READER",
-    "productVersion": "0.2.0",
+    "productVersion": "0.3.0",
     "copyright": "PC_READER",
     "comments": "Reports this computer's hardware to IT"
   }

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"time"
 
@@ -50,6 +51,9 @@ type Runner struct {
 	Svc     *app.Service
 	Log     *locallog.Store
 	Version string
+	// Desktop marks the desktop app: its stream says so (client=desktop&os=<GOOS>), so the server can
+	// offer it desktop updates. The CLI's listen leaves it false.
+	Desktop bool
 
 	// Snapshot collects the network snapshot. nil uses netinfo.Collect.
 	Snapshot func(context.Context) (payload.NetworkSnapshot, error)
@@ -130,6 +134,8 @@ func (r *Runner) Run(ctx context.Context) error {
 	c := &events.Client{
 		Credentials:  r.Svc.Credentials,
 		Version:      r.Version,
+		Desktop:      r.Desktop,
+		OS:           runtime.GOOS,
 		OnConnecting: func() { r.setStatus(StatusConnecting) },
 		OnOpen: func() {
 			r.mu.Lock()

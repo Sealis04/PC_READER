@@ -90,7 +90,7 @@ function safeEqual(a: string, b: string): boolean {
   return x.length === y.length && timingSafeEqual(x, y);
 }
 
-export type PinMethod = "hourly_pin" | "register" | "update_details" | "manual_scan" | "confirm_details" | "reveal_secret" | "set_secret" | "reveal_recovery_key" | "rotate_recovery_key" | "server_move";
+export type PinMethod = "hourly_pin" | "register" | "update_details" | "manual_scan" | "confirm_details" | "reveal_secret" | "set_secret" | "reveal_recovery_key" | "rotate_recovery_key" | "server_move" | "upload_release" | "install_update";
 
 export const PIN_METHOD_LABEL: Record<PinMethod, string> = {
   hourly_pin: "Settings",
@@ -103,6 +103,8 @@ export const PIN_METHOD_LABEL: Record<PinMethod, string> = {
   reveal_recovery_key: "Show recovery key",
   rotate_recovery_key: "New recovery key",
   server_move: "Move server",
+  upload_release: "Upload app update",
+  install_update: "Install app update",
 };
 
 // Who is trying: a registered device (all its methods share one limit), or, at signup when there is

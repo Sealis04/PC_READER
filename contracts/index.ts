@@ -24,6 +24,7 @@ import recoveryKeyAckRequestSchema from "./agent-api/recovery-key-ack.request.sc
 import okResponseSchema from "./agent-api/ok.response.schema.json";
 import meResponseSchema from "./agent-api/me.response.schema.json";
 import moveResultRequestSchema from "./agent-api/move-result.request.schema.json";
+import updateDownloadRequestSchema from "./agent-api/update-download.request.schema.json";
 
 export const schemas = {
   scanPayload: scanPayloadSchema,
@@ -48,6 +49,7 @@ export const schemas = {
   okResponse: okResponseSchema,
   meResponse: meResponseSchema,
   moveResultRequest: moveResultRequestSchema,
+  updateDownloadRequest: updateDownloadRequestSchema,
 };
 
 const ajv = new Ajv2020({ allErrors: true, strict: true });
@@ -83,6 +85,7 @@ export const validateRecoveryKeyAckRequest = ajv.compile<RecoveryKeyAckRequest>(
 export const validateOkResponse = ajv.compile<OkResponse>(okResponseSchema);
 export const validateMeResponse = ajv.compile<MeResponse>(meResponseSchema);
 export const validateMoveResultRequest = ajv.compile<MoveResultRequest>(moveResultRequestSchema);
+export const validateUpdateDownloadRequest = ajv.compile<UpdateDownloadRequest>(updateDownloadRequestSchema);
 
 export type ValidationIssue = { path: string; message: string };
 
@@ -234,6 +237,9 @@ export type RequestType = "scan_now" | "send_logs" | "prompt_details_update";
 
 export interface EventsQuery {
   agent_version: string;
+  // M8: sent only by the desktop app.
+  client?: "desktop";
+  os?: "windows" | "darwin";
 }
 
 export interface PendingRequest {
@@ -262,11 +268,24 @@ export interface ServerMovedEvent {
   url: string;
 }
 
+// M8: the current Windows desktop release, sent to desktop apps that are behind it.
+export interface UpdateAvailableEvent {
+  version: string;
+  size: number;
+  sha256: string;
+}
+
+export interface UpdateDownloadRequest {
+  version: string;
+  pin: string;
+}
+
 export type EventsMessage =
   | { event: "hello"; data: { heartbeat_seconds: number } }
   | { event: "request"; data: PendingRequest }
   | { event: "recovery_key"; data: RecoveryKeyEvent }
-  | { event: "server_moved"; data: ServerMovedEvent };
+  | { event: "server_moved"; data: ServerMovedEvent }
+  | { event: "update_available"; data: UpdateAvailableEvent };
 
 export interface RecoveryKeyAckRequest {
   version: number;

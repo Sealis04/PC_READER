@@ -41,6 +41,10 @@ type Client struct {
 	// changed address or a new registration is picked up).
 	Credentials func() (serverURL, token string, err error)
 	Version     string
+	// Desktop and OS are sent only by the desktop app (client=desktop&os=windows|darwin), so the server
+	// knows it can install desktop updates. The CLI leaves them empty.
+	Desktop     bool
+	OS          string
 	HTTP        *http.Client // must have no overall Timeout; the stream is meant to stay open
 	Backoff     []time.Duration
 	IdleTimeout time.Duration
@@ -155,6 +159,18 @@ func (c *Client) Run(ctx context.Context) error {
 	}
 }
 
+// query is the hello: the agent version, plus the client and OS for the desktop app.
+func (c *Client) query() url.Values {
+	q := url.Values{"agent_version": {c.Version}}
+	if c.Desktop {
+		q.Set("client", "desktop")
+		if c.OS != "" {
+			q.Set("os", c.OS)
+		}
+	}
+	return q
+}
+
 // once makes one connection and reads it until it ends. opened reports whether the hello arrived.
 func (c *Client) once(ctx context.Context) (opened bool, err error) {
 	server, token, err := c.Credentials()
@@ -171,7 +187,7 @@ func (c *Client) once(ctx context.Context) (opened bool, err error) {
 		cancel()
 	}
 
-	u := strings.TrimRight(server, "/") + "/api/agent/events?agent_version=" + url.QueryEscape(c.Version)
+	u := strings.TrimRight(server, "/") + "/api/agent/events?" + c.query().Encode()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return false, err

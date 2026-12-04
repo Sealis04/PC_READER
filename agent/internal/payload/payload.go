@@ -272,6 +272,21 @@ type ServerMoved struct {
 	URL    string `json:"url"`
 }
 
+// UpdateAvailable is the data of an "update_available" event (M8): the current Windows desktop release,
+// its size in bytes and the lowercase hex SHA-256 of the setup file.
+type UpdateAvailable struct {
+	Version string `json:"version"`
+	Size    int64  `json:"size"`
+	SHA256  string `json:"sha256"`
+}
+
+// UpdateDownload is POST /api/agent/update/download: the release to fetch and the IT PIN. The reply is
+// the setup file itself.
+type UpdateDownload struct {
+	Version string `json:"version"`
+	PIN     string `json:"pin"`
+}
+
 // RecoveryKeyAck is POST /api/agent/recovery-key/ack.
 type RecoveryKeyAck struct {
 	Version int `json:"version"`

@@ -31,7 +31,11 @@ export async function handleEvents(req: Request, db: Db): Promise<Response> {
   const device = await authenticateDevice(req, db);
   if (!device) return errorResponse(401, "unauthorized", "Missing, invalid or revoked device token");
 
-  const query = { agent_version: new URL(req.url).searchParams.get("agent_version") ?? undefined };
+  // The hello: agent_version always; client and os only from the desktop app (M8). Absent keys stay absent.
+  const params = new URL(req.url).searchParams;
+  const query = Object.fromEntries(
+    (["agent_version", "client", "os"] as const).flatMap((k) => (params.has(k) ? [[k, params.get(k)!]] : [])),
+  ) as { agent_version?: string; client?: string; os?: string };
   if (!validateEventsRequest(query)) {
     return errorResponse(400, "invalid_payload", "Query does not match events.request schema", formatErrors(validateEventsRequest.errors));
   }
@@ -132,7 +136,15 @@ export async function handleEvents(req: Request, db: Db): Promise<Response> {
       const now = new Date();
       await db
         .update(devices)
-        .set({ online: true, connectionId, connectedAt: now, lastSeenAt: now, agentVersion: query.agent_version })
+        .set({
+          online: true,
+          connectionId,
+          connectedAt: now,
+          lastSeenAt: now,
+          agentVersion: query.agent_version,
+          agentClient: query.client ?? null,
+          agentOs: query.os ?? null,
+        })
         .where(eq(devices.id, device.id));
       send(frame({ event: "hello", data: { heartbeat_seconds: HEARTBEAT_SECONDS } }));
       await flush(true);

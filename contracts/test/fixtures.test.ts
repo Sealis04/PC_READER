@@ -21,6 +21,7 @@ import {
   validateScansRequest,
   validateSettingsUnlockRequest,
   validateSettingsUnlockResponse,
+  validateUpdateDownloadRequest,
   validateUserRequest,
 } from "../index";
 
@@ -182,7 +183,7 @@ describe("events fixtures", () => {
     expect(validateEventsRequest(load("events/query.json"))).toBe(true);
     expect(validateEventsRequest({})).toBe(false);
   });
-  for (const name of files("events").filter((f) => f !== "query.json")) {
+  for (const name of files("events").filter((f) => !f.startsWith("query"))) {
     test(`${name} matches events.message`, () => {
       const ok = validateEventsMessage(load(`events/${name}`));
       expect(formatErrors(validateEventsMessage.errors)).toEqual([]);
@@ -232,6 +233,34 @@ describe("recovery key and server move (M7)", () => {
     expect(validateMoveResultRequest({ move_id: id, moved: false })).toBe(false);
     expect(validateMoveResultRequest({ move_id: id, moved: true, reason: "unreachable" })).toBe(false);
     expect(validateMoveResultRequest({ move_id: id, moved: false, reason: "other" })).toBe(false);
+  });
+});
+
+describe("desktop updates (M8)", () => {
+  test("the desktop app's query names the client and OS; the CLI's has neither", () => {
+    expect(validateEventsRequest(load("events/query-desktop.json"))).toBe(true);
+    const q = load("events/query-desktop.json");
+    expect(validateEventsRequest({ ...q, client: "cli" })).toBe(false);
+    expect(validateEventsRequest({ ...q, os: "linux" })).toBe(false);
+    expect(validateEventsRequest({ agent_version: "0.2.0+abc1234" })).toBe(true);
+  });
+  test("update_available carries a semver version, the size and a lowercase SHA-256", () => {
+    const m = load("events/update-available.json");
+    for (const version of ["0.3", "v0.3.0", "0.3.0+abc1234", "01.2.3", "0.3.0-beta"]) {
+      expect(validateEventsMessage({ ...m, data: { ...m.data, version } })).toBe(false);
+    }
+    expect(validateEventsMessage({ ...m, data: { ...m.data, size: 0 } })).toBe(false);
+    expect(validateEventsMessage({ ...m, data: { ...m.data, size: 64 * 1024 * 1024 + 1 } })).toBe(false);
+    expect(validateEventsMessage({ ...m, data: { ...m.data, sha256: m.data.sha256.toUpperCase() } })).toBe(false);
+    expect(validateEventsMessage({ ...m, data: { ...m.data, url: "http://x/file.exe" } })).toBe(false);
+  });
+  test("update-download.request needs the version and the six-digit IT PIN", () => {
+    const r = load("update-download/request.json");
+    expect(formatErrors((validateUpdateDownloadRequest(r), validateUpdateDownloadRequest.errors))).toEqual([]);
+    expect(validateUpdateDownloadRequest({ version: r.version })).toBe(false);
+    expect(validateUpdateDownloadRequest({ ...r, pin: "12345" })).toBe(false);
+    expect(validateUpdateDownloadRequest({ ...r, version: "latest" })).toBe(false);
+    expect(validateUpdateDownloadRequest({ ...r, token: "x" })).toBe(false);
   });
 });
 

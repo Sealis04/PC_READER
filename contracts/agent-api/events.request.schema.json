@@ -2,11 +2,30 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://pcreader.internal/contracts/agent-api/events.request.schema.json",
   "title": "GET /api/agent/events query (the hello)",
-  "description": "Opens the long-lived Server-Sent Events stream (Authorization: Bearer <device token>, Accept: text/event-stream). The hello is carried in the query string because a GET has no body: agent_version names the running agent. The network snapshot is not part of the hello; the agent sends it with POST /api/agent/network right after the stream opens. While the stream is open the device is Online; closing it marks the device Offline.",
+  "description": "Opens the long-lived Server-Sent Events stream (Authorization: Bearer <device token>, Accept: text/event-stream). The hello is carried in the query string because a GET has no body: agent_version names the running agent. The network snapshot is not part of the hello; the agent sends it with POST /api/agent/network right after the stream opens. While the stream is open the device is Online; closing it marks the device Offline. M8: the desktop app also sends client=desktop and os (windows or darwin), so the server knows which PCs can install a desktop update; the CLI sends neither.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["agent_version"],
+  "required": [
+    "agent_version"
+  ],
   "properties": {
-    "agent_version": { "type": "string", "minLength": 1, "maxLength": 64 }
+    "agent_version": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "client": {
+      "enum": [
+        "desktop"
+      ],
+      "description": "M8: set only by the desktop app."
+    },
+    "os": {
+      "enum": [
+        "windows",
+        "darwin"
+      ],
+      "description": "M8: the desktop app's operating system (Go GOOS)."
+    }
   }
 }

@@ -52,11 +52,22 @@ export const requestType = pgEnum("request_type", ["scan_now", "send_logs", "pro
 export const requestStatus = pgEnum("request_status", ["pending", "delivered", "done", "failed"]);
 export const connectionType = pgEnum("connection_type", ["ethernet", "wifi", "other"]);
 export const logLevel = pgEnum("log_level", ["error", "warning", "info"]);
-export const unlockMethod = pgEnum("unlock_method", ["hourly_pin", "register", "update_details", "manual_scan", "confirm_details", "reveal_secret", "set_secret", "reveal_recovery_key", "rotate_recovery_key", "server_move"]);
+export const unlockMethod = pgEnum("unlock_method", ["hourly_pin", "register", "update_details", "manual_scan", "confirm_details", "reveal_secret", "set_secret", "reveal_recovery_key", "rotate_recovery_key", "server_move", "upload_release", "install_update"]);
 export const customFieldType = pgEnum("custom_field_type", ["text", "date", "secret"]);
 export const secretAction = pgEnum("secret_action", ["reveal", "set", "clear"]);
 export const recoveryKeySource = pgEnum("recovery_key_source", ["seed", "auto", "manual"]);
 export const recoveryKeyAction = pgEnum("recovery_key_action", ["reveal", "rotate"]);
+export const releasePlatform = pgEnum("release_platform", ["windows"]);
+export const downloadLogReason = pgEnum("download_log_reason", [
+  "pin_accepted",
+  "file_sent",
+  "wrong_pin",
+  "too_many_attempts",
+  "no_release",
+  "invalid_token",
+  "expired_token",
+  "release_changed",
+]);
 export const logCategory = pgEnum("log_category", ["scan", "sync", "signup", "update", "system"]);
 
 export const users = pgTable("users", {
@@ -97,6 +108,10 @@ export const devices = pgTable(
     // The recovery key version this PC acknowledged holding (null: unknown, e.g. set up before M7).
     recoveryKeyVersion: integer("recovery_key_version"),
     recoveryKeyAckedAt: timestamp("recovery_key_acked_at", { withTimezone: true }),
+    // M8: which app holds the stream ("desktop", null for the CLI or a pre-0.3 desktop app) and its OS
+    // ("windows" / "darwin"), from the events query. Desktop updates go to desktop + windows only.
+    agentClient: text("agent_client"),
+    agentOs: text("agent_os"),
   },
   (t) => [
     uniqueIndex("devices_token_hash_idx").on(t.tokenHash),
@@ -434,6 +449,50 @@ export const serverMoveResults = pgTable(
   (t) => [index("server_move_results_move_idx").on(t.moveId, t.deviceId, t.createdAt)],
 );
 
+// M8: Windows desktop app releases IT uploaded on /updates. Append-only (never deleted or edited); the
+// highest version is current. Read and written only through lib/releases.ts. The bytes live in
+// app_release_files so lists never load them.
+export const appReleases = pgTable("app_releases", {
+  ...base,
+  version: text("version").notNull().unique(),
+  platform: releasePlatform("platform").notNull().default("windows"),
+  size: integer("size").notNull(),
+  sha256: text("sha256").notNull(),
+  filename: text("filename").notNull(),
+  clientIp: text("client_ip"),
+});
+
+export const appReleaseFiles = pgTable("app_release_files", {
+  releaseId: uuid("release_id")
+    .primaryKey()
+    .references(() => appReleases.id),
+  bytes: bytea("bytes").notNull(),
+});
+
+// The single row behind the download PIN of the public /download page (separate from the IT PIN):
+// HMAC secret, the generation "New PIN now" bumps, and the step (1, 8 or 24 hours) chosen on /updates.
+export const downloadPinState = pgTable("download_pin_state", {
+  id: integer("id").primaryKey().default(1),
+  secret: text("secret").notNull(),
+  generation: integer("generation").notNull().default(0),
+  stepHours: integer("step_hours").notNull().default(1),
+  rotatedAt: timestamp("rotated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+// Append-only: every PIN try and file fetch on the public download page, successful or not. Never the
+// PIN or the token. client_ip is the rate-limit key.
+export const installerDownloadLog = pgTable(
+  "installer_download_log",
+  {
+    ...base,
+    releaseId: uuid("release_id").references(() => appReleases.id),
+    success: boolean("success").notNull(),
+    reason: downloadLogReason("reason").notNull(),
+    clientIp: text("client_ip"),
+  },
+  (t) => [index("installer_download_log_ip_idx").on(t.clientIp, t.createdAt)],
+);
+
 export type Device = typeof devices.$inferSelect;
 export type Component = typeof components.$inferSelect;
 export type NewComponent = typeof components.$inferInsert;
@@ -445,3 +504,5 @@ export type CustomField = typeof customFields.$inferSelect;
 export type SecretAccessLogRow = typeof secretAccessLog.$inferSelect;
 export type RecoveryKeyRow = typeof recoveryKeys.$inferSelect;
 export type ServerMove = typeof serverMoves.$inferSelect;
+export type AppRelease = typeof appReleases.$inferSelect;
+export type InstallerDownloadLogRow = typeof installerDownloadLog.$inferSelect;
