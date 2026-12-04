@@ -364,6 +364,7 @@ ask_tunnel() {
   say "Saved the tunnel settings."
 }
 
+# lan_addresses [path]  -> one http://<LAN-IP>:<port>[path] line per LAN address
 lan_addresses() {
   local ips=""
   if command -v hostname >/dev/null 2>&1 && hostname -I >/dev/null 2>&1; then
@@ -374,7 +375,7 @@ lan_addresses() {
   local ip
   for ip in $ips; do
     case "$ip" in 127.*|169.254.*|172.1[7-9].*|172.2[0-9].*|172.3[01].*|*:*) continue ;; esac
-    say "  http://$ip:$APP_PORT"
+    say "  http://$ip:$APP_PORT${1:-}"
   done
 }
 
@@ -522,6 +523,17 @@ if [ "$APP_BIND" != 127.0.0.1 ]; then
 fi
 [ -n "$PUBLIC_URL" ] && say "Through the tunnel: $PUBLIC_URL"
 say ""
+if [ ${#PROFILE[@]} -eq 0 ] && [ "$APP_BIND" != 127.0.0.1 ]; then
+  say "Installer download page for new PCs (needs the download PIN shown on App updates):"
+  lan_addresses /download
+  say "This is plain http on the LAN: the app's hash check catches a damaged file, not"
+  say "a device on the network that tampers with it. Keep guest Wi-Fi on a separate network."
+  say ""
+elif [ -n "$PUBLIC_URL" ]; then
+  say "Installer download page for new PCs (needs the download PIN shown on App updates):"
+  say "  $PUBLIC_URL/download"
+  say ""
+fi
 say "Setting up a PC: install the desktop app, enter the server address above,"
 say "the recovery key (dashboard Settings > Recovery key > Show key; on a new"
 say "database it is ENROLLMENT_KEY in $ENVFILE) and the current IT PIN"

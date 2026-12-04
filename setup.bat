@@ -174,6 +174,20 @@ if not "%APP_BIND%"=="127.0.0.1" (
 )
 if defined PUBLIC_URL echo Through the tunnel: %PUBLIC_URL%
 echo.
+if defined PROFILE goto :download_page_tunnel
+if "%APP_BIND%"=="127.0.0.1" goto :download_page_done
+echo Installer download page for new PCs ^(needs the download PIN shown on App updates^):
+powershell -NoProfile -Command "Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -notlike '127.*' -and $_.IPAddress -notlike '169.254.*' -and $_.InterfaceAlias -notlike 'vEthernet*' } | ForEach-Object { '  http://' + $_.IPAddress + ':%APP_PORT%/download' }"
+echo This is plain http on the LAN: the app's hash check catches a damaged file, not
+echo a device on the network that tampers with it. Keep guest Wi-Fi on a separate network.
+echo.
+goto :download_page_done
+:download_page_tunnel
+if not defined PUBLIC_URL goto :download_page_done
+echo Installer download page for new PCs ^(needs the download PIN shown on App updates^):
+echo   %PUBLIC_URL%/download
+echo.
+:download_page_done
 echo Setting up a PC: install the desktop app, enter the server address above,
 echo the recovery key ^(dashboard Settings ^> Recovery key ^> Show key; on a new
 echo database it is ENROLLMENT_KEY in %ENVFILE%^) and the current IT PIN
