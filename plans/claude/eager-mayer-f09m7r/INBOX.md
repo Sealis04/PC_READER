@@ -78,7 +78,7 @@ Migration `0009_eminent_mister_sinister.sql`: `app_releases`, `app_release_files
 
 **2. Local-mode docs/scripts** (`9620cc7`). README "Updating the desktop app" → Transport and "Installer download page" now cover `http://<LAN-IP>:3000/download` as well as the tunnel, say that on the LAN the download is plain http (the hash check catches corruption, not a tampering device on the network) and that guest Wi-Fi should be on a separate network, and document the global lock. `setup.sh` / `setup.bat` closing notes: with no tunnel and LAN binding, they print the installer page as `http://<LAN-IP>:<port>/download` per address plus the plain-http / guest Wi-Fi note. With the tunnel they print `<PUBLIC_URL>/download`. `docs/technical-spec.md` has a short M8 note under Deployment → Updates. The CLAUDE.md Download PIN line mentions the global lock.
 
-**For the planner:** the lock is shared by everyone, so an attacker on the LAN can keep `/download` locked on purpose (30 wrong PINs every 10 minutes). The amendment accepts that trade-off: it is a denial of service, not a leak, and IT can still copy the setup from `/updates` → artifact. The lock does not apply to the PC's `POST /api/agent/update/download`, which uses the IT PIN and its own per-device limit.
+**For the planner:** the lock is shared by everyone, so an attacker on the LAN can keep `/download` locked on purpose (30 wrong PINs every 10 minutes). The amendment accepts that trade-off: it is a denial of service, not a leak, and IT can still install from the `pcreader-desktop` CI artifact. The lock does not apply to the PC's `POST /api/agent/update/download`, which uses the IT PIN and its own per-device limit.
 
 ## reviewer
 
