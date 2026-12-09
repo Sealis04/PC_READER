@@ -1,12 +1,14 @@
-import { formatErrors, validateUserRequest, type ConfirmApproval, type UserDetails } from "@pcreader/contracts";
+import { formatErrors, validateUserRequest, type ConfirmApproval, type UserResponse } from "@pcreader/contracts";
 import { and, eq, gte, inArray, isNull } from "drizzle-orm";
 import type { Db } from "@/db";
 import { assignments, deviceRequests, users } from "@/db/schema";
 import { authenticateDevice } from "@/lib/agent/auth";
 import { CONFIRM_APPROVAL_TTL_MS, approvalMatches, pinErrorResponse, recordAttempt, tooManyWrong, verifyPin } from "@/lib/it-pin";
 import { HttpError, errorResponse, jsonResponse, readJson } from "@/lib/http";
+import { setLocation } from "@/lib/inventory";
 
 export const SELF_SERVICE = "self-service";
+export const LOCATION_FROM_PC = "Changed on the PC";
 
 const APPROVAL_INVALID = "This confirmation is no longer valid. IT needs to enter the PIN to save.";
 const EMPLOYEE_ID_NEEDS_PIN = "Changing the employee ID needs the IT PIN.";
@@ -138,14 +140,21 @@ export async function handleUserUpdate(req: Request, db: Db): Promise<Response> 
     return e.response;
   }
   if (confirm) await recordAttempt(db, subject, true, "confirm_details", now);
+  // Sent only when changed on the PC; written through inventory.ts so it lands in the device history.
+  let location = device.location;
+  if (body.location !== undefined) {
+    await setLocation(db, device.id, body.location, LOCATION_FROM_PC);
+    location = body.location.trim();
+  }
 
-  const response: UserDetails = {
+  const response: UserResponse = {
     full_name: stored.fullName,
     employee_id: stored.employeeId,
     email: stored.email,
     department: stored.department,
     position: stored.position,
     phone: stored.phone,
+    location,
   };
   return jsonResponse(response);
 }

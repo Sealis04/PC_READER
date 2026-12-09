@@ -333,3 +333,16 @@ describe("address-proof fixtures", () => {
     expect(validateAddressProofResponse({ proof: "00" })).toBe(false);
   });
 });
+
+describe("location", () => {
+  test("register and user take an optional location of 1-200 characters with something in it", () => {
+    const r = load("register/windows-with-location.json");
+    expect(validateRegisterRequest(load("register/windows-desktop.json"))).toBe(true);
+    const u = load("user/with-location.json");
+    for (const bad of ["", "   ", "x".repeat(201), null, 3]) {
+      expect(validateRegisterRequest({ ...r, location: bad })).toBe(false);
+      expect(validateUserRequest({ ...u, location: bad })).toBe(false);
+    }
+    expect(validateMeResponse({ device_id: load("me/response.json").device_id, location: null })).toBe(true);
+  });
+});

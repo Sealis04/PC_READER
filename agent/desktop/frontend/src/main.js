@@ -14,6 +14,7 @@ import {
   ITSettings,
   SaveServerURL,
   ChangeServerOffline,
+  CurrentLocation,
   Connection,
   TakePrompt,
   Session,
@@ -102,7 +103,21 @@ function userFields(user) {
       field("phone", "Phone", { value: u.phone }),
     ),
     field("email", "Email", { value: u.email, type: "email" }),
+    field("location", "Location of this computer", {
+      value: u.location,
+      required: true,
+      hint: "Building, floor and room, e.g. Admin office, 2nd floor",
+    }),
+    // What the form was prefilled with: the location is sent only if it was changed here.
+    el("input", { type: "hidden", name: "locationBefore", value: u.locationBefore ?? "" }),
   ];
+}
+
+// The details form shows the server's current location (IT may have changed it on the dashboard).
+async function withCurrentLocation(user) {
+  if (!user) return user;
+  const location = await CurrentLocation();
+  return { ...user, location, locationBefore: location };
 }
 
 function readUser(form) {
@@ -114,6 +129,8 @@ function readUser(form) {
     position: v("position"),
     phone: v("phone"),
     email: v("email"),
+    location: v("location"),
+    locationBefore: v("locationBefore"),
     policyAccepted: form.elements.policyAccepted ? form.elements.policyAccepted.checked : false,
   };
 }
@@ -493,6 +510,7 @@ function renderHome(h, banner) {
         ["Memory", s.memory],
         ["IP address", s.ipAddress],
         ["Assigned to", u ? `${u.fullName} (${u.employeeId}), ${u.department}` : "Not known on this computer"],
+        ["Location", u && u.location ? u.location : "Not set"],
         ["Last report", h.lastReportAt],
       ]),
       el("div", { class: "disks", style: "margin-top:12px" }, ...disks),
@@ -647,10 +665,11 @@ async function itSettings(notice) {
 async function editUser(h, notice) {
   const banner = el("div", {}, notice ? message("ok", notice) : "");
   const sv = await Session();
+  const user = await withCurrentLocation(h.assignedUser);
   const form = el(
     "form",
     { novalidate: true },
-    ...userFields(h.assignedUser),
+    ...userFields(user),
     el("p", { class: "muted" }, "Changing the employee ID moves this computer to that person."),
     // Unlocked with the PIN already? Then no second prompt; otherwise IT types it here.
     sv.hasPin ? "" : field("pin", "IT PIN", { type: "password", required: true, hint: "Shown on the PC_READER dashboard. IT needs to enter it to save." }),
@@ -684,10 +703,11 @@ async function confirmUser(h, notice) {
   const sv = await Session();
   if (sv.hasPin) return editUser(h, notice);
   const banner = el("div", {}, message("ok", notice));
+  const user = await withCurrentLocation(h.assignedUser);
   const form = el(
     "form",
     { novalidate: true },
-    ...userFields(h.assignedUser),
+    ...userFields(user),
     el("p", { class: "muted" }, "Changing the employee ID needs IT."),
     el(
       "div",

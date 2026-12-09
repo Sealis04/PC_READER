@@ -207,7 +207,7 @@ func (a *App) ConfirmDetails(f UserForm) Result {
 		return fail("Another action is still running. Please wait.")
 	}
 	defer a.busy.Unlock()
-	if _, err := a.svc.ConfirmUser(a.ctx, userFromForm(f), *confirm); err != nil {
+	if _, err := a.svc.ConfirmUser(a.ctx, userFromForm(f), locationChange(f), *confirm); err != nil {
 		var apiErr *api.Error
 		if errors.As(err, &apiErr) {
 			switch {
@@ -254,6 +254,10 @@ type UserForm struct {
 	Position       string `json:"position"`
 	Phone          string `json:"phone"`
 	PolicyAccepted bool   `json:"policyAccepted"`
+	// Location is where the PC is (building, floor, room). LocationBefore is the value the form was
+	// prefilled with: the location is sent only when it differs, so IT's dashboard edits are kept.
+	Location       string `json:"location"`
+	LocationBefore string `json:"locationBefore"`
 }
 
 // State tells the UI which screen to open.
@@ -273,7 +277,7 @@ func (a *App) State() State {
 	if err == nil {
 		st.ServerURL = status.ServerURL
 		if status.User != nil {
-			st.User = formFromUser(*status.User)
+			st.User = formFromUser(*status.User, status.Location)
 		}
 	}
 	a.mu.Lock()
@@ -726,7 +730,7 @@ func (a *App) Signup(f UserForm, pin string) Result {
 	}
 	defer a.busy.Unlock()
 
-	res, err := a.svc.Register(a.ctx, app.RegisterInput{ServerURL: server, Key: key, PIN: pin, User: userFromForm(f), UploadFirstScan: true})
+	res, err := a.svc.Register(a.ctx, app.RegisterInput{ServerURL: server, Key: key, PIN: pin, User: userFromForm(f), Location: f.Location, UploadFirstScan: true})
 	if err != nil {
 		if res, handled := a.pinRefused(err); handled {
 			return res
@@ -826,7 +830,7 @@ func (a *App) MyComputer() Home {
 	}
 	h := Home{OK: true, Server: st.ServerURL, LastReportAt: "Never", Reported: st.LastPayload != nil}
 	if st.User != nil {
-		h.AssignedUser = formFromUser(*st.User)
+		h.AssignedUser = formFromUser(*st.User, st.Location)
 	}
 	if st.TokenErr != nil {
 		h.NeedsReregistration, h.Message = true, reregisterMessage
@@ -903,7 +907,7 @@ func (a *App) UpdateUser(f UserForm, pin string) Result {
 		return fail("Another action is still running. Please wait.")
 	}
 	defer a.busy.Unlock()
-	if _, err := a.svc.UpdateUser(a.ctx, userFromForm(f), pin); err != nil {
+	if _, err := a.svc.UpdateUser(a.ctx, userFromForm(f), locationChange(f), pin); err != nil {
 		if res, handled := a.pinRefused(err); handled {
 			return res
 		}
@@ -965,6 +969,7 @@ func validate(f UserForm, needPolicy bool) map[string]string {
 	if len(strings.TrimSpace(f.Phone)) > 64 {
 		errs["phone"] = "Phone is too long"
 	}
+	need("location", f.Location, "Location", maxLocation)
 	if needPolicy && !f.PolicyAccepted {
 		errs["policyAccepted"] = "Tick the box to continue"
 	}
@@ -973,7 +978,28 @@ func validate(f UserForm, needPolicy bool) map[string]string {
 
 var detailFields = map[string]string{
 	"full_name": "fullName", "employee_id": "employeeId", "department": "department",
-	"email": "email", "position": "position", "phone": "phone",
+	"email": "email", "position": "position", "phone": "phone", "location": "location",
+}
+
+// maxLocation is the server's limit (inventory.ts MAX_LOCATION_LENGTH).
+const maxLocation = 200
+
+// locationChange is the location to send with a details save: nil when it is what the form was
+// prefilled with (unchanged), so a newer value set by IT on the dashboard is not overwritten.
+func locationChange(f UserForm) *string {
+	l := strings.TrimSpace(f.Location)
+	if l == strings.TrimSpace(f.LocationBefore) {
+		return nil
+	}
+	return &l
+}
+
+// CurrentLocation is the PC's location for the details form: the server's when it answers (so the
+// form shows changes IT made on the dashboard), else the one saved on this PC.
+func (a *App) CurrentLocation() string {
+	ctx, cancel := context.WithTimeout(a.ctx, 5*time.Second)
+	defer cancel()
+	return a.svc.CurrentLocation(ctx)
 }
 
 func fieldErrorsFromDetails(e *api.Error) map[string]string {
@@ -1060,13 +1086,15 @@ func userFromForm(f UserForm) payload.UserDetails {
 	}
 }
 
-func formFromUser(u payload.UserDetails) *UserForm {
+func formFromUser(u payload.UserDetails, location string) *UserForm {
 	return &UserForm{
-		FullName:   u.FullName,
-		EmployeeID: u.EmployeeID,
-		Department: u.Department,
-		Email:      rd.Deref(u.Email),
-		Position:   rd.Deref(u.Position),
-		Phone:      rd.Deref(u.Phone),
+		Location:       location,
+		LocationBefore: location,
+		FullName:       u.FullName,
+		EmployeeID:     u.EmployeeID,
+		Department:     u.Department,
+		Email:          rd.Deref(u.Email),
+		Position:       rd.Deref(u.Position),
+		Phone:          rd.Deref(u.Phone),
 	}
 }

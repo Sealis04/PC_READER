@@ -9,7 +9,7 @@ import { recordMoveResult } from "@/lib/server-move";
 export async function handleMe(req: Request, db: Db): Promise<Response> {
   const device = await authenticateDevice(req, db);
   if (!device) return errorResponse(401, "unauthorized", "Missing or invalid device token");
-  const response: MeResponse = { device_id: device.id };
+  const response: MeResponse = { device_id: device.id, location: device.location };
   return jsonResponse(response);
 }
 

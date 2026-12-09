@@ -194,7 +194,7 @@ func TestReportBeforeRegisterAndUnauthorized(t *testing.T) {
 	if _, _, _, err := s.Report(context.Background(), "manual", "123456"); !errors.Is(err, ErrNotRegistered) {
 		t.Fatalf("err %v", err)
 	}
-	if _, err := s.UpdateUser(context.Background(), user(), "123456"); !errors.Is(err, ErrNotRegistered) {
+	if _, err := s.UpdateUser(context.Background(), user(), nil, "123456"); !errors.Is(err, ErrNotRegistered) {
 		t.Fatalf("err %v", err)
 	}
 	if _, err := s.Register(context.Background(), RegisterInput{ServerURL: srv.URL, Key: "k", User: user()}); err != nil {
@@ -204,7 +204,7 @@ func TestReportBeforeRegisterAndUnauthorized(t *testing.T) {
 	if _, _, _, err := s.Report(context.Background(), "manual", "123456"); !errors.Is(err, api.ErrUnauthorized) {
 		t.Fatalf("report err %v", err)
 	}
-	if _, err := s.UpdateUser(context.Background(), user(), "123456"); !errors.Is(err, api.ErrUnauthorized) {
+	if _, err := s.UpdateUser(context.Background(), user(), nil, "123456"); !errors.Is(err, api.ErrUnauthorized) {
 		t.Fatalf("update err %v", err)
 	}
 	if st, _ := s.Status(); st.LastReportAt != "" {
@@ -219,7 +219,7 @@ func TestUpdateUserSavesStoredDetails(t *testing.T) {
 	}
 	u := user()
 	u.Department = " Budget "
-	got, err := s.UpdateUser(context.Background(), u, "123456")
+	got, err := s.UpdateUser(context.Background(), u, nil, "123456")
 	if err != nil || got.Department != "Budget" {
 		t.Fatalf("got %+v %v", got, err)
 	}
@@ -278,7 +278,7 @@ func TestPinGoesOutWithRegisterManualScanAndUserUpdateOnly(t *testing.T) {
 	if _, _, _, err := s.Report(ctx, "manual", "111222"); err != nil || srv.pins["/api/agent/scans"] != "111222" {
 		t.Fatalf("manual scan: %v pins %v", err, srv.pins)
 	}
-	if _, err := s.UpdateUser(ctx, user(), "333444"); err != nil || srv.pins["/api/agent/user"] != "333444" {
+	if _, err := s.UpdateUser(ctx, user(), nil, "333444"); err != nil || srv.pins["/api/agent/user"] != "333444" {
 		t.Fatalf("update: %v pins %v", err, srv.pins)
 	}
 }

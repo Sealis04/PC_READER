@@ -156,6 +156,14 @@ type UserRequest struct {
 	UserDetails
 	ITPIN   string           `json:"it_pin,omitempty"`
 	Confirm *ConfirmApproval `json:"confirm,omitempty"`
+	// Location is where the PC is, sent only when changed on the PC (nil = unchanged).
+	Location *string `json:"location,omitempty"`
+}
+
+// UserResponse is PUT /api/agent/user's reply: the details as stored and the device's current location.
+type UserResponse struct {
+	UserDetails
+	Location *string `json:"location"`
 }
 
 // ConfirmApproval answers IT's "confirm details" request: one save, same employee ID, within 24 hours.
@@ -178,6 +186,8 @@ type RegisterRequest struct {
 	Hostname        string  `json:"hostname"`
 	HardwareSummary Summary `json:"hardware_summary"`
 	User            User    `json:"user"`
+	// Location is where the PC is, typed at sign-up (nil = not sent, as by the CLI).
+	Location *string `json:"location,omitempty"`
 }
 
 type RegisterResponse struct {
@@ -299,7 +309,8 @@ type OK struct {
 
 // Me is GET /api/agent/me: the device the token belongs to.
 type Me struct {
-	DeviceID string `json:"device_id"`
+	DeviceID string  `json:"device_id"`
+	Location *string `json:"location,omitempty"`
 }
 
 // AddressProofRequest is POST /api/agent/address-proof: a PC that cannot reach its server asks a new

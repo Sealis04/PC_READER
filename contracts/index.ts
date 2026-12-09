@@ -189,6 +189,13 @@ export interface ConfirmApproval {
 export interface UserRequest extends UserDetails {
   it_pin?: string;
   confirm?: ConfirmApproval;
+  // Where the PC is, typed on the PC; omitted = unchanged.
+  location?: string;
+}
+
+// PUT /api/agent/user 200: the details as stored, plus the device's current location.
+export interface UserResponse extends UserDetails {
+  location: string | null;
 }
 
 export interface RegisterRequest {
@@ -198,6 +205,7 @@ export interface RegisterRequest {
   os_type: OsType;
   hostname: string;
   hardware_summary: { manufacturer: string | null; model: string | null; serial_number: string | null };
+  location?: string;
   user: {
     full_name: string;
     employee_id: string;
@@ -303,6 +311,7 @@ export interface OkResponse {
 
 export interface MeResponse {
   device_id: string;
+  location?: string | null;
 }
 
 // Offline address change: a PC that cannot reach its server asks a new address to prove it holds this
