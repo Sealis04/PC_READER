@@ -360,11 +360,14 @@ func (a *App) connectionFailure(err error, serverURL string) Result {
 type UnlockPrompt struct {
 	Mode    string `json:"mode"` // "pin" or "key"
 	Message string `json:"message"`
+	// Offline is true when the server could not answer: the prompt then also offers to change the
+	// server address without the PIN (ChangeServerOffline).
+	Offline bool `json:"offline"`
 }
 
 const (
 	pinPromptMessage        = "Enter the IT PIN shown on the PC_READER dashboard."
-	offlinePromptMessage    = "Can't reach the server. Enter the enrollment key to change the server address."
+	offlinePromptMessage    = "Can't reach the server. If it moved, use Change server address; IT can also enter the enrollment key to open Settings."
 	reregisterPromptMessage = "The server no longer recognises this computer. Enter the enrollment key to register it again."
 )
 
@@ -384,9 +387,11 @@ func (a *App) UnlockMode() UnlockPrompt {
 	case reasonRejected:
 		return UnlockPrompt{Mode: modeKey, Message: reregisterPromptMessage}
 	case reasonOffline:
-		return UnlockPrompt{Mode: modeKey, Message: offlinePromptMessage}
+		return UnlockPrompt{Mode: modeKey, Message: offlinePromptMessage, Offline: true}
 	}
-	return UnlockPrompt{Mode: modePin, Message: pinPromptMessage}
+	// The background connection is down already: still ask for the PIN (the server may be back), but
+	// offer the address change at once, so someone without the PIN need not fail a PIN first.
+	return UnlockPrompt{Mode: modePin, Message: pinPromptMessage, Offline: a.connStatus == "offline"}
 }
 
 const (
@@ -397,7 +402,8 @@ const (
 // UnlockResult is the outcome of an unlock attempt; Mode is what to ask for next.
 type UnlockResult struct {
 	Result
-	Mode string `json:"mode"`
+	Mode    string `json:"mode"`
+	Offline bool   `json:"offline"` // see UnlockPrompt.Offline
 }
 
 // UnlockITSettings opens the IT settings for this window session. In "pin" mode the typed PIN goes to the
@@ -551,7 +557,7 @@ func (a *App) switchToKey(reason, msg string) UnlockResult {
 	a.mu.Lock()
 	a.keyReason = reason
 	a.mu.Unlock()
-	return UnlockResult{Result: Result{Message: msg}, Mode: modeKey}
+	return UnlockResult{Result: Result{Message: msg}, Mode: modeKey, Offline: reason == reasonOffline}
 }
 
 // modeReregister is the Mode of an unlock result that went straight to re-registration.
@@ -642,6 +648,44 @@ func (a *App) SaveServerURL(serverURL string) Result {
 	}
 	a.ready() // reconnect the background connection to the new address
 	return Result{OK: true, Message: "Saved. Connected to " + u + "."}
+}
+
+// ChangeServerOffline changes the server address without the IT PIN. The service allows it only while
+// the current server cannot be reached and only after the new address proves it registered this PC.
+func (a *App) ChangeServerOffline(serverURL string) Result {
+	if _, err := app.NormalizeServerURL(serverURL); err != nil {
+		return Result{Message: "Use an address like http://192.168.1.10:3000", FieldErrors: map[string]string{"serverUrl": "Use an address like http://192.168.1.10:3000"}}
+	}
+	if !a.busy.TryLock() {
+		return fail("Another action is still running. Please wait.")
+	}
+	defer a.busy.Unlock()
+	ctx, cancel := context.WithTimeout(a.ctx, 30*time.Second)
+	defer cancel()
+	u, err := a.svc.ChangeAddressOffline(ctx, serverURL)
+	switch {
+	case err == nil:
+		a.mu.Lock()
+		a.keyReason = ""
+		a.mu.Unlock()
+		a.ready() // reconnect the background connection to the new address
+		return Result{OK: true, Message: "Saved. Connected to " + u + "."}
+	case errors.Is(err, app.ErrServerReachable):
+		return fail("The current server answers, so this needs the IT PIN: use Settings.")
+	case errors.Is(err, app.ErrSameAddress):
+		return Result{Message: "That is already this computer's server address.", FieldErrors: map[string]string{"serverUrl": "Same as now"}}
+	case errors.Is(err, app.ErrAddressUnreachable):
+		return fail("Nothing answered at " + serverURL + ". Check the address with IT.")
+	case errors.Is(err, app.ErrAddressUnknownPC):
+		return fail("That server does not know this computer. Check the address, or ask IT to register this computer again.")
+	case errors.Is(err, app.ErrAddressNotPCReader):
+		return fail("That address answered, but it does not look like a PC_READER server. Check it with IT.")
+	case errors.Is(err, app.ErrAddressBadProof):
+		return fail("That server could not prove it is this computer's PC_READER server, so the address was not changed. Tell IT.")
+	case errors.Is(err, app.ErrNotRegistered):
+		return fail("This computer is not set up yet.")
+	}
+	return fail("The server address could not be changed: " + err.Error())
 }
 
 // StartReregistration returns to the IT setup screen (enrollment key and signup), with the saved

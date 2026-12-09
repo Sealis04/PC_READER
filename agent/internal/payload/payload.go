@@ -302,6 +302,20 @@ type Me struct {
 	DeviceID string `json:"device_id"`
 }
 
+// AddressProofRequest is POST /api/agent/address-proof: a PC that cannot reach its server asks a new
+// address to prove it registered this PC. No token is sent.
+type AddressProofRequest struct {
+	DeviceID string `json:"device_id"`
+	Nonce    string `json:"nonce"`
+}
+
+type AddressProofResponse struct {
+	Proof string `json:"proof"`
+}
+
+// AddressProofLabel starts the message the address-proof HMAC is computed over.
+const AddressProofLabel = "pcreader-address-proof:v1"
+
 // Reasons a PC did not follow a server move (move-result.request).
 const (
 	MoveUnreachable     = "unreachable"

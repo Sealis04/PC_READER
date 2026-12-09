@@ -104,7 +104,7 @@ Give the server a stable address from the start: a name such as `pcreader.office
 3. Each PC calls `GET <new url>/api/agent/me` with its own token. Only if the new address answers with the **same device id** does it report `moved` to the old server (`POST /api/agent/move-result`), save the address and reconnect there. Otherwise it keeps the old address and reports why: `unreachable`, `unknown_device`, `different_device` or `invalid_url`.
 4. Settings shows how many PCs moved, are waiting (not connected since the move started) and which did not move and why; the device page shows the same per PC. **Cancel move** stops telling PCs (those that moved stay moved). Results are append-only (`server_move_results`).
 
-A PC that misses the move entirely (off for the whole time, then the old address is gone) can be pointed at the new address in its Settings, offline, with the recovery key it holds (shown on its device page). `setup.bat` / `setup.sh` ask for confirmation before a production re-run changes `APP_PORT`, because that cuts off every PC.
+A PC that misses the move entirely (off for the whole time, then the old address is gone) can be pointed at the new address **without the IT PIN or key**: while its server cannot be reached, the Settings prompt offers *Change server address*. The app first checks that the old address really does not answer, then sends the new address only its device id and a random nonce (`POST /api/agent/address-proof`, no token) and switches only if the reply is the HMAC of that nonce keyed with the stored hash of this PC's token, which only the server that registered it holds. A wrong, unknown or wiped server is refused and the address stays. The change is written to the PC's local log (uploaded with the next *Send logs*), not to the dashboard. Residual risk: someone who can put a relay in front of the real server on the network still passes; that access already exposes tokens on a plain-http LAN. IT can still open Settings offline with the recovery key the PC holds (shown on its device page). `setup.bat` / `setup.sh` ask for confirmation before a production re-run changes `APP_PORT`, because that cuts off every PC.
 
 ## Updating the desktop app (Milestone 8)
 
@@ -135,6 +135,7 @@ A new PC gets the installer from **`/download`** (public, no dashboard): `http:/
 | `POST /api/agent/scans` | `it_pin` required when `scan_type` is `manual`; `scheduled`, `startup` and `on_demand` need none |
 | `POST /api/agent/settings-unlock` | `pin` (Settings) |
 | `POST /api/agent/update/download` | `pin` required (Install an app update, M8) |
+| `POST /api/agent/address-proof` | none, and no token: public, 30 per minute per client IP (offline address change) |
 
 A wrong or old PIN is `403 wrong_pin`; 5 wrong PINs per device (per IP at signup) within a minute are `429 too_many_attempts`, across all of these (wrong approval codes count too). Every checked attempt is appended to `settings_unlock_attempts` with its method (Signup, Update my details, Confirm details (IT request), Report now, Settings) and the device page lists the recent ones. There is no offline fallback for these actions (only Settings can use the enrollment key): offline, the app says "Can't reach the server. Try again when this computer is online."
 

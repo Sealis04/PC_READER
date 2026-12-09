@@ -3,6 +3,8 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   formatErrors,
+  validateAddressProofRequest,
+  validateAddressProofResponse,
   validateBrandingResponse,
   validateEventsMessage,
   validateEventsRequest,
@@ -314,5 +316,20 @@ describe("branding fixtures", () => {
     expect(validateBrandingResponse({ name: "X", logo_url: "https://evil.example/x.png" })).toBe(false);
     expect(validateBrandingResponse({ name: "X", logo_url: "/api/branding/logo?v=abc" })).toBe(false);
     expect(validateBrandingResponse({ name: "X" })).toBe(false);
+  });
+});
+
+describe("address-proof fixtures", () => {
+  test("request and response match their schemas", () => {
+    expect(validateAddressProofRequest(load("address-proof/request.json"))).toBe(true);
+    expect(validateAddressProofResponse(load("address-proof/response.json"))).toBe(true);
+  });
+  test("the nonce and proof are 64 lower-case hex digits; the request carries nothing else", () => {
+    const r = load("address-proof/request.json");
+    expect(validateAddressProofRequest({ ...r, nonce: r.nonce.toUpperCase() })).toBe(false);
+    expect(validateAddressProofRequest({ ...r, nonce: "abc" })).toBe(false);
+    expect(validateAddressProofRequest({ ...r, token: "pcr_x" })).toBe(false);
+    expect(validateAddressProofRequest({ nonce: r.nonce })).toBe(false);
+    expect(validateAddressProofResponse({ proof: "00" })).toBe(false);
   });
 });

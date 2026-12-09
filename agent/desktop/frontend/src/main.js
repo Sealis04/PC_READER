@@ -13,6 +13,7 @@ import {
   LockITSettings,
   ITSettings,
   SaveServerURL,
+  ChangeServerOffline,
   Connection,
   TakePrompt,
   Session,
@@ -524,8 +525,13 @@ async function itLogin(next, startMessage) {
   const form = el("form", { novalidate: true });
   const submit = el("button", { type: "submit", class: "primary" }, next === "reregister" ? "Continue" : "Open Settings");
 
-  function render(mode, text) {
+  function render(mode, text, offline) {
     intro.textContent = text;
+    // The server cannot answer: anyone may point this PC at the server's new address (it must prove it
+    // knows this computer); opening Settings still needs IT's enrollment key.
+    const change = offline
+      ? el("button", { type: "button", onclick: () => offlineAddress() }, "Change server address")
+      : "";
     form.replaceChildren(
       field("pin", mode === "key" ? "Enrollment key" : "IT PIN", {
         type: "password",
@@ -536,12 +542,13 @@ async function itLogin(next, startMessage) {
         "div",
         { class: "actions" },
         el("button", { type: "button", onclick: async () => { await LockITSettings(); home(); } }, "Cancel"),
+        change,
         submit,
       ),
     );
     form.dataset.mode = mode;
   }
-  render(prompt.mode, startMessage || prompt.message);
+  render(prompt.mode, startMessage || prompt.message, prompt.offline);
 
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -562,7 +569,7 @@ async function itLogin(next, startMessage) {
     }
     if (res.mode !== form.dataset.mode) {
       // The server could not check the PIN: switch to the enrollment key.
-      render(res.mode, res.message);
+      render(res.mode, res.message, res.offline);
       banner.replaceChildren();
       return;
     }
@@ -571,6 +578,38 @@ async function itLogin(next, startMessage) {
     banner.replaceChildren(message("error", res.message));
   });
   show(el("h1", {}, next === "reregister" ? "Register again" : "Settings"), intro, el("div", { class: "card" }, banner, form));
+}
+
+// Change the server address without the PIN, offered only while the current server cannot be reached.
+// The app switches only if the new address proves it is the server that registered this computer.
+function offlineAddress() {
+  const banner = el("div");
+  const form = el(
+    "form",
+    { novalidate: true },
+    field("serverUrl", "New server address", { required: true, hint: "Ask IT for it, e.g. http://192.168.1.10:3000" }),
+    el(
+      "div",
+      { class: "actions" },
+      el("button", { type: "button", onclick: () => itLogin() }, "Back"),
+      el("button", { type: "submit", class: "primary" }, "Check and switch"),
+    ),
+  );
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const btn = form.querySelector("button[type=submit]");
+    busy(btn, "Checking…", true);
+    const res = await ChangeServerOffline(form.elements.serverUrl.value);
+    busy(btn, "Check and switch", false);
+    showFieldErrors(form, res.fieldErrors ?? {});
+    if (res.ok) return home(res.message);
+    banner.replaceChildren(message("error", res.message));
+  });
+  show(
+    el("h1", {}, "Change server address"),
+    el("p", { class: "muted" }, "The current server can't be reached. Enter its new address; this computer switches only if that server knows it."),
+    el("div", { class: "card" }, banner, form),
+  );
 }
 
 async function itSettings(notice) {

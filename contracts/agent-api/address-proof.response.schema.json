@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pcreader.internal/contracts/agent-api/address-proof.response.schema.json",
+  "title": "POST /api/agent/address-proof 200 response",
+  "description": "proof = hex HMAC-SHA256 keyed with the device's stored token hash (the lower-case hex SHA-256 of the token, as UTF-8 bytes) over \"pcreader-address-proof:v1\\n\" + device_id + \"\\n\" + nonce. The PC computes the same from its own token and switches only on a match.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["proof"],
+  "properties": {
+    "proof": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+  }
+}

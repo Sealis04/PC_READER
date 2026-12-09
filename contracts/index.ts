@@ -25,6 +25,8 @@ import okResponseSchema from "./agent-api/ok.response.schema.json";
 import meResponseSchema from "./agent-api/me.response.schema.json";
 import moveResultRequestSchema from "./agent-api/move-result.request.schema.json";
 import updateDownloadRequestSchema from "./agent-api/update-download.request.schema.json";
+import addressProofRequestSchema from "./agent-api/address-proof.request.schema.json";
+import addressProofResponseSchema from "./agent-api/address-proof.response.schema.json";
 
 export const schemas = {
   scanPayload: scanPayloadSchema,
@@ -50,6 +52,8 @@ export const schemas = {
   meResponse: meResponseSchema,
   moveResultRequest: moveResultRequestSchema,
   updateDownloadRequest: updateDownloadRequestSchema,
+  addressProofRequest: addressProofRequestSchema,
+  addressProofResponse: addressProofResponseSchema,
 };
 
 const ajv = new Ajv2020({ allErrors: true, strict: true });
@@ -86,6 +90,8 @@ export const validateOkResponse = ajv.compile<OkResponse>(okResponseSchema);
 export const validateMeResponse = ajv.compile<MeResponse>(meResponseSchema);
 export const validateMoveResultRequest = ajv.compile<MoveResultRequest>(moveResultRequestSchema);
 export const validateUpdateDownloadRequest = ajv.compile<UpdateDownloadRequest>(updateDownloadRequestSchema);
+export const validateAddressProofRequest = ajv.compile<AddressProofRequest>(addressProofRequestSchema);
+export const validateAddressProofResponse = ajv.compile<AddressProofResponse>(addressProofResponseSchema);
 
 export type ValidationIssue = { path: string; message: string };
 
@@ -298,6 +304,19 @@ export interface OkResponse {
 export interface MeResponse {
   device_id: string;
 }
+
+// Offline address change: a PC that cannot reach its server asks a new address to prove it holds this
+// device's token hash before the PC sends its token there (see address-proof.response).
+export interface AddressProofRequest {
+  device_id: string;
+  nonce: string;
+}
+
+export interface AddressProofResponse {
+  proof: string;
+}
+
+export const ADDRESS_PROOF_LABEL = "pcreader-address-proof:v1";
 
 export type MoveFailureReason = "unreachable" | "unknown_device" | "different_device" | "invalid_url";
 

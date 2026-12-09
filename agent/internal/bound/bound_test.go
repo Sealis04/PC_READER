@@ -2,6 +2,8 @@ package bound
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -520,7 +522,7 @@ func TestServerDownOffersTheEnrollmentKey(t *testing.T) {
 				f.Close()
 			}
 			res := a.UnlockITSettings("482913")
-			if res.OK || res.Mode != "key" || !strings.Contains(res.Message, "Can't reach the server. Enter the enrollment key to change the server address.") {
+			if res.OK || res.Mode != "key" || !res.Offline || !strings.Contains(res.Message, "Can't reach the server.") {
 				t.Fatalf("%+v", res)
 			}
 			if a.isUnlocked() {
@@ -1177,5 +1179,68 @@ func TestUnreachableServerWithoutSavedKeyKeepsTheLocalMessage(t *testing.T) {
 	res := a.UnlockITSettings("good-key")
 	if res.OK || res.Mode != "key" || !strings.Contains(res.Message, "no saved enrollment key") {
 		t.Fatalf("%+v", res)
+	}
+}
+
+// provingServer answers address-proof as the server that registered dev-1 with tok-1 would.
+func provingServer(t *testing.T) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "" {
+			t.Error("token sent before the address proved itself")
+		}
+		if r.URL.Path != "/api/agent/address-proof" {
+			w.WriteHeader(404)
+			return
+		}
+		var req payload.AddressProofRequest
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		sum := sha256.Sum256([]byte("tok-1"))
+		_ = json.NewEncoder(w).Encode(payload.AddressProofResponse{Proof: app.AddressProof(hex.EncodeToString(sum[:]), req.DeviceID, req.Nonce)})
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func TestChangeServerOfflineNeedsNoPin(t *testing.T) {
+	a, f := registeredWithPin(t)
+	next := provingServer(t)
+	// While the current server answers, the PIN is needed.
+	if res := a.ChangeServerOffline(next.URL); res.OK || !strings.Contains(res.Message, "IT PIN") {
+		t.Fatalf("%+v", res)
+	}
+	f.Close()
+	if p := a.UnlockMode(); p.Offline {
+		t.Fatalf("offline before any failed check: %+v", p)
+	}
+	a.SetConnection("offline", "Offline")
+	if p := a.UnlockMode(); !p.Offline || p.Mode != "pin" {
+		t.Fatalf("offline connection not offered: %+v", p)
+	}
+	a.SetConnection("", "")
+	if res := a.UnlockITSettings(testPin); res.Mode != "key" || !res.Offline {
+		t.Fatalf("%+v", res)
+	}
+	if p := a.UnlockMode(); !p.Offline {
+		t.Fatalf("prompt %+v", p)
+	}
+	if res := a.ChangeServerOffline("not a url"); res.OK || res.FieldErrors["serverUrl"] == "" {
+		t.Fatalf("%+v", res)
+	}
+	ready := 0
+	a.OnReady = func() { ready++ }
+	res := a.ChangeServerOffline(next.URL)
+	if !res.OK || ready != 1 {
+		t.Fatalf("%+v ready=%d", res, ready)
+	}
+	if a.isUnlocked() {
+		t.Fatal("changing the address must not unlock Settings")
+	}
+	st, _ := a.svc.Status()
+	if st.ServerURL != next.URL {
+		t.Fatalf("saved %q", st.ServerURL)
+	}
+	if p := a.UnlockMode(); p.Offline || p.Mode != "pin" {
+		t.Fatalf("prompt still offline: %+v", p)
 	}
 }

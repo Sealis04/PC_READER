@@ -328,6 +328,21 @@ func (c *Client) Me(ctx context.Context, token string) (*payload.Me, error) {
 	return &out, nil
 }
 
+// AddressProof asks this address for the proof that it registered deviceID (offline address change).
+// No token is sent and there are no retries. A 404 *Error means the address does not know the PC.
+func (c *Client) AddressProof(ctx context.Context, deviceID, nonce string) (string, error) {
+	once := *c
+	once.Backoff = nil
+	var out payload.AddressProofResponse
+	if _, err := once.do(ctx, http.MethodPost, "/api/agent/address-proof", "", payload.AddressProofRequest{DeviceID: deviceID, Nonce: nonce}, &out, http.StatusOK); err != nil {
+		return "", err
+	}
+	if out.Proof == "" {
+		return "", errors.New("unexpected response from server")
+	}
+	return out.Proof, nil
+}
+
 // MoveResult reports to this (the old) server whether the PC follows a server move.
 func (c *Client) MoveResult(ctx context.Context, token string, res payload.MoveResult) error {
 	var out payload.OK
