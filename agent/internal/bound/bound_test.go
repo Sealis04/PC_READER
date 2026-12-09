@@ -2,6 +2,8 @@ package bound
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -25,18 +27,20 @@ const testPin = "482913"
 
 type fake struct {
 	*httptest.Server
-	unauthorized bool
-	registerBody string // overrides the register reply (status 400) when set
-	registerCode int
-	updates      []payload.UserDetails
-	scans        []payload.ScanRequest
-	userCalls    int
-	pin          string // the current IT PIN the fake server accepts
-	unlockStatus int    // overrides the settings-unlock reply (e.g. 500) when set
-	unlockCalls  int
-	confirmID    string // the open "confirm details" request and its approval code
-	approval     string
-	confirmUsed  bool
+	unauthorized  bool
+	registerBody  string // overrides the register reply (status 400) when set
+	registerCode  int
+	updates       []payload.UserDetails
+	scans         []payload.ScanRequest
+	userCalls     int
+	pin           string // the current IT PIN the fake server accepts
+	unlockStatus  int    // overrides the settings-unlock reply (e.g. 500) when set
+	unlockCalls   int
+	confirmID     string // the open "confirm details" request and its approval code
+	approval      string
+	confirmUsed   bool
+	location      *string   // the device's location on the fake server
+	locationsSent []*string // location field of each register / user call (nil = not sent)
 }
 
 func setup(t *testing.T) (*App, *fake) {
@@ -54,6 +58,10 @@ func setup(t *testing.T) (*App, *fake) {
 		case r.URL.Path == "/api/agent/register":
 			var req payload.RegisterRequest
 			_ = json.NewDecoder(r.Body).Decode(&req)
+			f.locationsSent = append(f.locationsSent, req.Location)
+			if req.Location != nil {
+				f.location = req.Location
+			}
 			if f.registerCode != 0 {
 				w.WriteHeader(f.registerCode)
 				_, _ = w.Write([]byte(f.registerBody))
@@ -95,10 +103,19 @@ func setup(t *testing.T) (*App, *fake) {
 			}
 			w.WriteHeader(201)
 			_, _ = w.Write([]byte(`{"scan_id":"scan-1"}`))
+		case r.URL.Path == "/api/agent/me":
+			_ = json.NewEncoder(w).Encode(payload.Me{DeviceID: "dev-1", Location: f.location})
 		case r.URL.Path == "/api/agent/user":
 			var u payload.UserRequest
 			_ = json.NewDecoder(r.Body).Decode(&u)
 			f.userCalls++
+			f.locationsSent = append(f.locationsSent, u.Location)
+			reply := func() {
+				if u.Location != nil {
+					f.location = u.Location
+				}
+				_ = json.NewEncoder(w).Encode(payload.UserResponse{UserDetails: u.UserDetails, Location: f.location})
+			}
 			if u.Confirm != nil {
 				// Like the server: the open request's code, once, and no new employee ID.
 				switch {
@@ -111,7 +128,7 @@ func setup(t *testing.T) (*App, *fake) {
 				default:
 					f.confirmUsed = true
 					f.updates = append(f.updates, u.UserDetails)
-					_ = json.NewEncoder(w).Encode(u.UserDetails)
+					reply()
 				}
 				return
 			}
@@ -121,7 +138,7 @@ func setup(t *testing.T) (*App, *fake) {
 				return
 			}
 			f.updates = append(f.updates, u.UserDetails)
-			_ = json.NewEncoder(w).Encode(u.UserDetails)
+			reply()
 		}
 	}))
 	t.Cleanup(f.Close)
@@ -136,7 +153,7 @@ func setup(t *testing.T) (*App, *fake) {
 }
 
 func form() UserForm {
-	return UserForm{FullName: "Juan Dela Cruz", EmployeeID: "EMP-1", Department: "Finance", Position: "Clerk", PolicyAccepted: true}
+	return UserForm{FullName: "Juan Dela Cruz", EmployeeID: "EMP-1", Department: "Finance", Position: "Clerk", PolicyAccepted: true, Location: "Admin office 2F"}
 }
 
 func register(t *testing.T, a *App, f *fake) {
@@ -520,7 +537,7 @@ func TestServerDownOffersTheEnrollmentKey(t *testing.T) {
 				f.Close()
 			}
 			res := a.UnlockITSettings("482913")
-			if res.OK || res.Mode != "key" || !strings.Contains(res.Message, "Can't reach the server. Enter the enrollment key to change the server address.") {
+			if res.OK || res.Mode != "key" || !res.Offline || !strings.Contains(res.Message, "Can't reach the server.") {
 				t.Fatalf("%+v", res)
 			}
 			if a.isUnlocked() {
@@ -1177,5 +1194,125 @@ func TestUnreachableServerWithoutSavedKeyKeepsTheLocalMessage(t *testing.T) {
 	res := a.UnlockITSettings("good-key")
 	if res.OK || res.Mode != "key" || !strings.Contains(res.Message, "no saved enrollment key") {
 		t.Fatalf("%+v", res)
+	}
+}
+
+// provingServer answers address-proof as the server that registered dev-1 with tok-1 would.
+func provingServer(t *testing.T) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "" {
+			t.Error("token sent before the address proved itself")
+		}
+		if r.URL.Path != "/api/agent/address-proof" {
+			w.WriteHeader(404)
+			return
+		}
+		var req payload.AddressProofRequest
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		sum := sha256.Sum256([]byte("tok-1"))
+		_ = json.NewEncoder(w).Encode(payload.AddressProofResponse{Proof: app.AddressProof(hex.EncodeToString(sum[:]), req.DeviceID, req.Nonce)})
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func TestChangeServerOfflineNeedsNoPin(t *testing.T) {
+	a, f := registeredWithPin(t)
+	next := provingServer(t)
+	// While the current server answers, the PIN is needed.
+	if res := a.ChangeServerOffline(next.URL); res.OK || !strings.Contains(res.Message, "IT PIN") {
+		t.Fatalf("%+v", res)
+	}
+	f.Close()
+	if p := a.UnlockMode(); p.Offline {
+		t.Fatalf("offline before any failed check: %+v", p)
+	}
+	a.SetConnection("offline", "Offline")
+	if p := a.UnlockMode(); !p.Offline || p.Mode != "pin" {
+		t.Fatalf("offline connection not offered: %+v", p)
+	}
+	a.SetConnection("", "")
+	if res := a.UnlockITSettings(testPin); res.Mode != "key" || !res.Offline {
+		t.Fatalf("%+v", res)
+	}
+	if p := a.UnlockMode(); !p.Offline {
+		t.Fatalf("prompt %+v", p)
+	}
+	if res := a.ChangeServerOffline("not a url"); res.OK || res.FieldErrors["serverUrl"] == "" {
+		t.Fatalf("%+v", res)
+	}
+	ready := 0
+	a.OnReady = func() { ready++ }
+	res := a.ChangeServerOffline(next.URL)
+	if !res.OK || ready != 1 {
+		t.Fatalf("%+v ready=%d", res, ready)
+	}
+	if a.isUnlocked() {
+		t.Fatal("changing the address must not unlock Settings")
+	}
+	st, _ := a.svc.Status()
+	if st.ServerURL != next.URL {
+		t.Fatalf("saved %q", st.ServerURL)
+	}
+	if p := a.UnlockMode(); p.Offline || p.Mode != "pin" {
+		t.Fatalf("prompt still offline: %+v", p)
+	}
+}
+
+func TestLocationIsRequiredAndSentOnlyWhenChanged(t *testing.T) {
+	a, f := setup(t)
+	if res := a.CheckConnection(f.URL, "good-key"); !res.OK {
+		t.Fatalf("%+v", res)
+	}
+	noLoc := form()
+	noLoc.Location = "   "
+	if res := a.Signup(noLoc, testPin); res.OK || res.FieldErrors["location"] == "" {
+		t.Fatalf("signup without a location: %+v", res)
+	}
+	if res := a.Signup(form(), testPin); !res.OK {
+		t.Fatalf("%+v", res)
+	}
+	if len(f.locationsSent) != 1 || f.locationsSent[0] == nil || *f.locationsSent[0] != "Admin office 2F" {
+		t.Fatalf("sign-up sent %v", f.locationsSent)
+	}
+	h := a.MyComputer()
+	if h.AssignedUser == nil || h.AssignedUser.Location != "Admin office 2F" || h.AssignedUser.LocationBefore != "Admin office 2F" {
+		t.Fatalf("home %+v", h.AssignedUser)
+	}
+
+	// IT moves the PC on the dashboard; the form is prefilled with the server's value.
+	moved := "Records room (IT)"
+	f.location = &moved
+	if got := a.CurrentLocation(); got != moved {
+		t.Fatalf("CurrentLocation = %q", got)
+	}
+	// Saving other details with the stale value as both "before" and "now" does not send it.
+	u := *h.AssignedUser
+	u.Department = "Budget"
+	if res := a.UpdateUser(u, testPin); !res.OK {
+		t.Fatalf("%+v", res)
+	}
+	if last := f.locationsSent[len(f.locationsSent)-1]; last != nil {
+		t.Fatalf("unchanged location was sent: %q", *last)
+	}
+	if *f.location != moved {
+		t.Fatalf("IT's location was overwritten: %q", *f.location)
+	}
+	// A change typed on the PC is sent, trimmed, and saved locally from the reply.
+	u.LocationBefore, u.Location = moved, "  Room 4 "
+	if res := a.UpdateUser(u, ""); !res.OK {
+		t.Fatalf("%+v", res)
+	}
+	if last := f.locationsSent[len(f.locationsSent)-1]; last == nil || *last != "Room 4" {
+		t.Fatalf("sent %v", last)
+	}
+	if st, _ := a.svc.Status(); st.Location != "Room 4" {
+		t.Fatalf("saved %q", st.Location)
+	}
+	// Offline, the saved value is used.
+	f.Close()
+	if got := a.CurrentLocation(); got != "Room 4" {
+		t.Fatalf("offline CurrentLocation = %q", got)
 	}
 }

@@ -3,6 +3,8 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   formatErrors,
+  validateAddressProofRequest,
+  validateAddressProofResponse,
   validateBrandingResponse,
   validateEventsMessage,
   validateEventsRequest,
@@ -314,5 +316,33 @@ describe("branding fixtures", () => {
     expect(validateBrandingResponse({ name: "X", logo_url: "https://evil.example/x.png" })).toBe(false);
     expect(validateBrandingResponse({ name: "X", logo_url: "/api/branding/logo?v=abc" })).toBe(false);
     expect(validateBrandingResponse({ name: "X" })).toBe(false);
+  });
+});
+
+describe("address-proof fixtures", () => {
+  test("request and response match their schemas", () => {
+    expect(validateAddressProofRequest(load("address-proof/request.json"))).toBe(true);
+    expect(validateAddressProofResponse(load("address-proof/response.json"))).toBe(true);
+  });
+  test("the nonce and proof are 64 lower-case hex digits; the request carries nothing else", () => {
+    const r = load("address-proof/request.json");
+    expect(validateAddressProofRequest({ ...r, nonce: r.nonce.toUpperCase() })).toBe(false);
+    expect(validateAddressProofRequest({ ...r, nonce: "abc" })).toBe(false);
+    expect(validateAddressProofRequest({ ...r, token: "pcr_x" })).toBe(false);
+    expect(validateAddressProofRequest({ nonce: r.nonce })).toBe(false);
+    expect(validateAddressProofResponse({ proof: "00" })).toBe(false);
+  });
+});
+
+describe("location", () => {
+  test("register and user take an optional location of 1-200 characters with something in it", () => {
+    const r = load("register/windows-with-location.json");
+    expect(validateRegisterRequest(load("register/windows-desktop.json"))).toBe(true);
+    const u = load("user/with-location.json");
+    for (const bad of ["", "   ", "x".repeat(201), null, 3]) {
+      expect(validateRegisterRequest({ ...r, location: bad })).toBe(false);
+      expect(validateUserRequest({ ...u, location: bad })).toBe(false);
+    }
+    expect(validateMeResponse({ device_id: load("me/response.json").device_id, location: null })).toBe(true);
   });
 });

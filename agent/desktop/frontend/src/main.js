@@ -13,6 +13,8 @@ import {
   LockITSettings,
   ITSettings,
   SaveServerURL,
+  ChangeServerOffline,
+  CurrentLocation,
   Connection,
   TakePrompt,
   Session,
@@ -101,7 +103,21 @@ function userFields(user) {
       field("phone", "Phone", { value: u.phone }),
     ),
     field("email", "Email", { value: u.email, type: "email" }),
+    field("location", "Location of this computer", {
+      value: u.location,
+      required: true,
+      hint: "Building, floor and room, e.g. Admin office, 2nd floor",
+    }),
+    // What the form was prefilled with: the location is sent only if it was changed here.
+    el("input", { type: "hidden", name: "locationBefore", value: u.locationBefore ?? "" }),
   ];
+}
+
+// The details form shows the server's current location (IT may have changed it on the dashboard).
+async function withCurrentLocation(user) {
+  if (!user) return user;
+  const location = await CurrentLocation();
+  return { ...user, location, locationBefore: location };
 }
 
 function readUser(form) {
@@ -113,6 +129,8 @@ function readUser(form) {
     position: v("position"),
     phone: v("phone"),
     email: v("email"),
+    location: v("location"),
+    locationBefore: v("locationBefore"),
     policyAccepted: form.elements.policyAccepted ? form.elements.policyAccepted.checked : false,
   };
 }
@@ -492,6 +510,7 @@ function renderHome(h, banner) {
         ["Memory", s.memory],
         ["IP address", s.ipAddress],
         ["Assigned to", u ? `${u.fullName} (${u.employeeId}), ${u.department}` : "Not known on this computer"],
+        ["Location", u && u.location ? u.location : "Not set"],
         ["Last report", h.lastReportAt],
       ]),
       el("div", { class: "disks", style: "margin-top:12px" }, ...disks),
@@ -524,8 +543,13 @@ async function itLogin(next, startMessage) {
   const form = el("form", { novalidate: true });
   const submit = el("button", { type: "submit", class: "primary" }, next === "reregister" ? "Continue" : "Open Settings");
 
-  function render(mode, text) {
+  function render(mode, text, offline) {
     intro.textContent = text;
+    // The server cannot answer: anyone may point this PC at the server's new address (it must prove it
+    // knows this computer); opening Settings still needs IT's enrollment key.
+    const change = offline
+      ? el("button", { type: "button", onclick: () => offlineAddress() }, "Change server address")
+      : "";
     form.replaceChildren(
       field("pin", mode === "key" ? "Enrollment key" : "IT PIN", {
         type: "password",
@@ -536,12 +560,13 @@ async function itLogin(next, startMessage) {
         "div",
         { class: "actions" },
         el("button", { type: "button", onclick: async () => { await LockITSettings(); home(); } }, "Cancel"),
+        change,
         submit,
       ),
     );
     form.dataset.mode = mode;
   }
-  render(prompt.mode, startMessage || prompt.message);
+  render(prompt.mode, startMessage || prompt.message, prompt.offline);
 
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -562,7 +587,7 @@ async function itLogin(next, startMessage) {
     }
     if (res.mode !== form.dataset.mode) {
       // The server could not check the PIN: switch to the enrollment key.
-      render(res.mode, res.message);
+      render(res.mode, res.message, res.offline);
       banner.replaceChildren();
       return;
     }
@@ -571,6 +596,38 @@ async function itLogin(next, startMessage) {
     banner.replaceChildren(message("error", res.message));
   });
   show(el("h1", {}, next === "reregister" ? "Register again" : "Settings"), intro, el("div", { class: "card" }, banner, form));
+}
+
+// Change the server address without the PIN, offered only while the current server cannot be reached.
+// The app switches only if the new address proves it is the server that registered this computer.
+function offlineAddress() {
+  const banner = el("div");
+  const form = el(
+    "form",
+    { novalidate: true },
+    field("serverUrl", "New server address", { required: true, hint: "Ask IT for it, e.g. http://192.168.1.10:3000" }),
+    el(
+      "div",
+      { class: "actions" },
+      el("button", { type: "button", onclick: () => itLogin() }, "Back"),
+      el("button", { type: "submit", class: "primary" }, "Check and switch"),
+    ),
+  );
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const btn = form.querySelector("button[type=submit]");
+    busy(btn, "Checking…", true);
+    const res = await ChangeServerOffline(form.elements.serverUrl.value);
+    busy(btn, "Check and switch", false);
+    showFieldErrors(form, res.fieldErrors ?? {});
+    if (res.ok) return home(res.message);
+    banner.replaceChildren(message("error", res.message));
+  });
+  show(
+    el("h1", {}, "Change server address"),
+    el("p", { class: "muted" }, "The current server can't be reached. Enter its new address; this computer switches only if that server knows it."),
+    el("div", { class: "card" }, banner, form),
+  );
 }
 
 async function itSettings(notice) {
@@ -608,10 +665,11 @@ async function itSettings(notice) {
 async function editUser(h, notice) {
   const banner = el("div", {}, notice ? message("ok", notice) : "");
   const sv = await Session();
+  const user = await withCurrentLocation(h.assignedUser);
   const form = el(
     "form",
     { novalidate: true },
-    ...userFields(h.assignedUser),
+    ...userFields(user),
     el("p", { class: "muted" }, "Changing the employee ID moves this computer to that person."),
     // Unlocked with the PIN already? Then no second prompt; otherwise IT types it here.
     sv.hasPin ? "" : field("pin", "IT PIN", { type: "password", required: true, hint: "Shown on the PC_READER dashboard. IT needs to enter it to save." }),
@@ -645,10 +703,11 @@ async function confirmUser(h, notice) {
   const sv = await Session();
   if (sv.hasPin) return editUser(h, notice);
   const banner = el("div", {}, message("ok", notice));
+  const user = await withCurrentLocation(h.assignedUser);
   const form = el(
     "form",
     { novalidate: true },
-    ...userFields(h.assignedUser),
+    ...userFields(user),
     el("p", { class: "muted" }, "Changing the employee ID needs IT."),
     el(
       "div",

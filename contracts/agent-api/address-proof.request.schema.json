@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pcreader.internal/contracts/agent-api/address-proof.request.schema.json",
+  "title": "POST /api/agent/address-proof request",
+  "description": "A PC that cannot reach its server asks a new address to prove it registered this PC, before sending its token there. No Authorization header. nonce is 32 random bytes, hex. Errors: 400 invalid_payload, 404 not_found (no such registered device), 429 too_many_attempts.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["device_id", "nonce"],
+  "properties": {
+    "device_id": { "type": "string", "format": "uuid" },
+    "nonce": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+  }
+}

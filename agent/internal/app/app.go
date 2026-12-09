@@ -144,6 +144,8 @@ type RegisterInput struct {
 	// PIN is the current hourly IT PIN (shown on the dashboard); the server checks it after the key.
 	PIN  string
 	User payload.UserDetails
+	// Location is where the PC is ("" = not sent).
+	Location string
 	// FromRaw uses a folder saved by capture-raw instead of scanning (testing).
 	FromRaw string
 	// UploadFirstScan also uploads the scan taken for registration.
@@ -188,7 +190,8 @@ func (s *Service) Register(ctx context.Context, in RegisterInput) (*Registered, 
 			Model:        sc.System.Model,
 			SerialNumber: sc.System.SerialNumber,
 		},
-		User: payload.User{UserDetails: u, PolicyAcknowledged: true},
+		User:     payload.User{UserDetails: u, PolicyAcknowledged: true},
+		Location: optional(in.Location),
 	})
 	if err != nil {
 		s.logf("error", "signup", "Registration was not accepted by the server")
@@ -205,6 +208,9 @@ func (s *Service) Register(ctx context.Context, in RegisterInput) (*Registered, 
 	// The server pushes its current recovery key version when the app connects.
 	cfg.RecoveryKeyVersion = 0
 	cfg.User = &u
+	if l := optional(in.Location); l != nil {
+		cfg.Location = *l
+	}
 	if err := cfg.Save(); err != nil {
 		return nil, err
 	}
@@ -280,21 +286,64 @@ func (s *Service) Report(ctx context.Context, scanType, pin string) (scanID stri
 
 // UpdateUser sends corrected details. A different employee ID hands the computer to that
 // person on the server. The server needs the current IT PIN. The stored details are saved locally.
-func (s *Service) UpdateUser(ctx context.Context, u payload.UserDetails, pin string) (*payload.UserDetails, error) {
-	return s.saveUser(func(c *api.Client, token string) (*payload.UserDetails, error) {
-		return c.UpdateUser(ctx, token, trimUser(u), strings.TrimSpace(pin))
+// location is sent only when not nil (changed on the PC), so a change IT made on the dashboard is kept.
+func (s *Service) UpdateUser(ctx context.Context, u payload.UserDetails, location *string, pin string) (*payload.UserDetails, error) {
+	return s.saveUser(func(c *api.Client, token string) (*payload.UserResponse, error) {
+		return c.UpdateUser(ctx, token, trimUser(u), trimLocation(location), strings.TrimSpace(pin))
 	})
 }
 
 // ConfirmUser saves the details with the approval code of IT's "confirm details" request instead of
 // the PIN. The server accepts it once, within 24 hours, and only with the same employee ID.
-func (s *Service) ConfirmUser(ctx context.Context, u payload.UserDetails, confirm payload.ConfirmApproval) (*payload.UserDetails, error) {
-	return s.saveUser(func(c *api.Client, token string) (*payload.UserDetails, error) {
-		return c.ConfirmUser(ctx, token, trimUser(u), confirm)
+func (s *Service) ConfirmUser(ctx context.Context, u payload.UserDetails, location *string, confirm payload.ConfirmApproval) (*payload.UserDetails, error) {
+	return s.saveUser(func(c *api.Client, token string) (*payload.UserResponse, error) {
+		return c.ConfirmUser(ctx, token, trimUser(u), trimLocation(location), confirm)
 	})
 }
 
-func (s *Service) saveUser(send func(*api.Client, string) (*payload.UserDetails, error)) (*payload.UserDetails, error) {
+// optional is s trimmed, or nil when blank.
+func optional(s string) *string {
+	if s = strings.TrimSpace(s); s == "" {
+		return nil
+	}
+	return &s
+}
+
+func trimLocation(l *string) *string {
+	if l == nil {
+		return nil
+	}
+	t := strings.TrimSpace(*l)
+	return &t
+}
+
+// CurrentLocation asks the server where this PC is (GET /me) and saves the answer; when the server
+// cannot answer it returns the saved one. Used to prefill the details form.
+func (s *Service) CurrentLocation(ctx context.Context) string {
+	cfg, err := config.Load()
+	if err != nil {
+		return ""
+	}
+	client, token, err := s.APIClient()
+	if err != nil {
+		return cfg.Location
+	}
+	me, err := client.Me(ctx, token)
+	if err != nil || me.DeviceID != cfg.DeviceID {
+		return cfg.Location
+	}
+	loc := ""
+	if me.Location != nil {
+		loc = *me.Location
+	}
+	if loc != cfg.Location {
+		cfg.Location = loc
+		_ = cfg.Save()
+	}
+	return loc
+}
+
+func (s *Service) saveUser(send func(*api.Client, string) (*payload.UserResponse, error)) (*payload.UserDetails, error) {
 	cfg, err := config.Load()
 	if err != nil {
 		return nil, err
@@ -312,11 +361,15 @@ func (s *Service) saveUser(send func(*api.Client, string) (*payload.UserDetails,
 		return nil, err
 	}
 	s.logf("info", "update", "Details updated")
-	cfg.User = stored
+	cfg.User = &stored.UserDetails
+	cfg.Location = ""
+	if stored.Location != nil {
+		cfg.Location = *stored.Location
+	}
 	if err := cfg.Save(); err != nil {
 		return nil, err
 	}
-	return stored, nil
+	return &stored.UserDetails, nil
 }
 
 // CheckConnection tests that a server address answers (no key is checked or stored).
@@ -338,6 +391,7 @@ type Status struct {
 	RegisteredAt string
 	LastReportAt string
 	User         *payload.UserDetails
+	Location     string
 	LastPayload  *payload.Scan
 	// TokenErr is non-nil when the registration has no usable token stored.
 	TokenErr error
@@ -362,7 +416,7 @@ func (s *Service) Status() (*Status, error) {
 		return st, nil
 	}
 	st.ServerURL, st.DeviceID, st.DeviceUUID, st.RegisteredAt = cfg.ServerURL, cfg.DeviceID, cfg.DeviceUUID, cfg.RegisteredAt
-	st.LastReportAt, st.User, st.LastPayload = cfg.LastReportAt, cfg.User, cfg.LastPayload
+	st.LastReportAt, st.User, st.LastPayload, st.Location = cfg.LastReportAt, cfg.User, cfg.LastPayload, cfg.Location
 	st.RecoveryKeyVersion, st.LastServerContactAt = cfg.RecoveryKeyVersion, cfg.LastServerContactAt
 	_, st.TokenErr = s.tokens().Get(cfg.DeviceUUID)
 	return st, nil

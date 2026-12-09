@@ -14,8 +14,22 @@
     "phone"
   ],
   "anyOf": [
-    { "properties": { "it_pin": true }, "required": ["it_pin"] },
-    { "properties": { "confirm": true }, "required": ["confirm"] }
+    {
+      "properties": {
+        "it_pin": true
+      },
+      "required": [
+        "it_pin"
+      ]
+    },
+    {
+      "properties": {
+        "confirm": true
+      },
+      "required": [
+        "confirm"
+      ]
+    }
   ],
   "properties": {
     "full_name": {
@@ -63,16 +77,29 @@
     "confirm": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["request_id", "approval"],
+      "required": [
+        "request_id",
+        "approval"
+      ],
       "description": "The dashboard's \"Ask user to confirm details\" request this save answers",
       "properties": {
-        "request_id": { "type": "string", "format": "uuid" },
+        "request_id": {
+          "type": "string",
+          "format": "uuid"
+        },
         "approval": {
           "type": "string",
           "pattern": "^[A-Za-z0-9_-]{43}$",
           "description": "The approval code that came with the request"
         }
       }
+    },
+    "location": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "pattern": "\\S",
+      "description": "Where the PC is (building, floor, room), typed on the PC. Optional for older apps; omitted = unchanged."
     }
   }
 }

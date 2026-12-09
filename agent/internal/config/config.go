@@ -26,6 +26,8 @@ type Config struct {
 	RegisteredAt string `json:"registered_at"`
 	// User is the person's details as last sent to the server.
 	User *payload.UserDetails `json:"user,omitempty"`
+	// Location is where the PC is, as the server last told it (sign-up, Update my details, GET /me).
+	Location string `json:"location,omitempty"`
 	// LastReportAt is when the last scan was uploaded (RFC 3339, UTC); LastPayload is that scan.
 	LastReportAt string        `json:"last_report_at,omitempty"`
 	LastPayload  *payload.Scan `json:"last_payload,omitempty"`

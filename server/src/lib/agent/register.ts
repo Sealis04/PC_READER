@@ -4,10 +4,12 @@ import type { Db } from "@/db";
 import { assignments, devices, users } from "@/db/schema";
 import { clientIp, pinErrorResponse, verifyPin } from "@/lib/it-pin";
 import { HttpError, errorResponse, jsonResponse, readJson } from "@/lib/http";
+import { setLocation } from "@/lib/inventory";
 import { currentKeyMatches } from "@/lib/recovery-key";
 import { generateDeviceToken, hashToken } from "@/lib/tokens";
 
 export const SELF_REGISTRATION = "self-registration";
+export const LOCATION_FROM_SIGNUP = "Set on the PC at sign-up";
 
 export function checkinIntervalSeconds(): number {
   const value = Number(process.env.CHECKIN_INTERVAL_SECONDS);
@@ -104,6 +106,8 @@ export async function handleRegister(req: Request, db: Db): Promise<Response> {
 
     return device.id;
   });
+  // Typed on the PC at sign-up; written through inventory.ts so it lands in the device history.
+  if (body.location !== undefined) await setLocation(db, deviceId, body.location, LOCATION_FROM_SIGNUP);
 
   const response: RegisterResponse = {
     device_id: deviceId,

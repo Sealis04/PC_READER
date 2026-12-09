@@ -207,7 +207,7 @@ func (a *App) ConfirmDetails(f UserForm) Result {
 		return fail("Another action is still running. Please wait.")
 	}
 	defer a.busy.Unlock()
-	if _, err := a.svc.ConfirmUser(a.ctx, userFromForm(f), *confirm); err != nil {
+	if _, err := a.svc.ConfirmUser(a.ctx, userFromForm(f), locationChange(f), *confirm); err != nil {
 		var apiErr *api.Error
 		if errors.As(err, &apiErr) {
 			switch {
@@ -254,6 +254,10 @@ type UserForm struct {
 	Position       string `json:"position"`
 	Phone          string `json:"phone"`
 	PolicyAccepted bool   `json:"policyAccepted"`
+	// Location is where the PC is (building, floor, room). LocationBefore is the value the form was
+	// prefilled with: the location is sent only when it differs, so IT's dashboard edits are kept.
+	Location       string `json:"location"`
+	LocationBefore string `json:"locationBefore"`
 }
 
 // State tells the UI which screen to open.
@@ -273,7 +277,7 @@ func (a *App) State() State {
 	if err == nil {
 		st.ServerURL = status.ServerURL
 		if status.User != nil {
-			st.User = formFromUser(*status.User)
+			st.User = formFromUser(*status.User, status.Location)
 		}
 	}
 	a.mu.Lock()
@@ -360,11 +364,14 @@ func (a *App) connectionFailure(err error, serverURL string) Result {
 type UnlockPrompt struct {
 	Mode    string `json:"mode"` // "pin" or "key"
 	Message string `json:"message"`
+	// Offline is true when the server could not answer: the prompt then also offers to change the
+	// server address without the PIN (ChangeServerOffline).
+	Offline bool `json:"offline"`
 }
 
 const (
 	pinPromptMessage        = "Enter the IT PIN shown on the PC_READER dashboard."
-	offlinePromptMessage    = "Can't reach the server. Enter the enrollment key to change the server address."
+	offlinePromptMessage    = "Can't reach the server. If it moved, use Change server address; IT can also enter the enrollment key to open Settings."
 	reregisterPromptMessage = "The server no longer recognises this computer. Enter the enrollment key to register it again."
 )
 
@@ -384,9 +391,11 @@ func (a *App) UnlockMode() UnlockPrompt {
 	case reasonRejected:
 		return UnlockPrompt{Mode: modeKey, Message: reregisterPromptMessage}
 	case reasonOffline:
-		return UnlockPrompt{Mode: modeKey, Message: offlinePromptMessage}
+		return UnlockPrompt{Mode: modeKey, Message: offlinePromptMessage, Offline: true}
 	}
-	return UnlockPrompt{Mode: modePin, Message: pinPromptMessage}
+	// The background connection is down already: still ask for the PIN (the server may be back), but
+	// offer the address change at once, so someone without the PIN need not fail a PIN first.
+	return UnlockPrompt{Mode: modePin, Message: pinPromptMessage, Offline: a.connStatus == "offline"}
 }
 
 const (
@@ -397,7 +406,8 @@ const (
 // UnlockResult is the outcome of an unlock attempt; Mode is what to ask for next.
 type UnlockResult struct {
 	Result
-	Mode string `json:"mode"`
+	Mode    string `json:"mode"`
+	Offline bool   `json:"offline"` // see UnlockPrompt.Offline
 }
 
 // UnlockITSettings opens the IT settings for this window session. In "pin" mode the typed PIN goes to the
@@ -551,7 +561,7 @@ func (a *App) switchToKey(reason, msg string) UnlockResult {
 	a.mu.Lock()
 	a.keyReason = reason
 	a.mu.Unlock()
-	return UnlockResult{Result: Result{Message: msg}, Mode: modeKey}
+	return UnlockResult{Result: Result{Message: msg}, Mode: modeKey, Offline: reason == reasonOffline}
 }
 
 // modeReregister is the Mode of an unlock result that went straight to re-registration.
@@ -644,6 +654,44 @@ func (a *App) SaveServerURL(serverURL string) Result {
 	return Result{OK: true, Message: "Saved. Connected to " + u + "."}
 }
 
+// ChangeServerOffline changes the server address without the IT PIN. The service allows it only while
+// the current server cannot be reached and only after the new address proves it registered this PC.
+func (a *App) ChangeServerOffline(serverURL string) Result {
+	if _, err := app.NormalizeServerURL(serverURL); err != nil {
+		return Result{Message: "Use an address like http://192.168.1.10:3000", FieldErrors: map[string]string{"serverUrl": "Use an address like http://192.168.1.10:3000"}}
+	}
+	if !a.busy.TryLock() {
+		return fail("Another action is still running. Please wait.")
+	}
+	defer a.busy.Unlock()
+	ctx, cancel := context.WithTimeout(a.ctx, 30*time.Second)
+	defer cancel()
+	u, err := a.svc.ChangeAddressOffline(ctx, serverURL)
+	switch {
+	case err == nil:
+		a.mu.Lock()
+		a.keyReason = ""
+		a.mu.Unlock()
+		a.ready() // reconnect the background connection to the new address
+		return Result{OK: true, Message: "Saved. Connected to " + u + "."}
+	case errors.Is(err, app.ErrServerReachable):
+		return fail("The current server answers, so this needs the IT PIN: use Settings.")
+	case errors.Is(err, app.ErrSameAddress):
+		return Result{Message: "That is already this computer's server address.", FieldErrors: map[string]string{"serverUrl": "Same as now"}}
+	case errors.Is(err, app.ErrAddressUnreachable):
+		return fail("Nothing answered at " + serverURL + ". Check the address with IT.")
+	case errors.Is(err, app.ErrAddressUnknownPC):
+		return fail("That server does not know this computer. Check the address, or ask IT to register this computer again.")
+	case errors.Is(err, app.ErrAddressNotPCReader):
+		return fail("That address answered, but it does not look like a PC_READER server. Check it with IT.")
+	case errors.Is(err, app.ErrAddressBadProof):
+		return fail("That server could not prove it is this computer's PC_READER server, so the address was not changed. Tell IT.")
+	case errors.Is(err, app.ErrNotRegistered):
+		return fail("This computer is not set up yet.")
+	}
+	return fail("The server address could not be changed: " + err.Error())
+}
+
 // StartReregistration returns to the IT setup screen (enrollment key and signup), with the saved
 // details as the signup prefill. It needs Settings unlocked first (with the enrollment key when the
 // server rejected this computer).
@@ -682,7 +730,7 @@ func (a *App) Signup(f UserForm, pin string) Result {
 	}
 	defer a.busy.Unlock()
 
-	res, err := a.svc.Register(a.ctx, app.RegisterInput{ServerURL: server, Key: key, PIN: pin, User: userFromForm(f), UploadFirstScan: true})
+	res, err := a.svc.Register(a.ctx, app.RegisterInput{ServerURL: server, Key: key, PIN: pin, User: userFromForm(f), Location: f.Location, UploadFirstScan: true})
 	if err != nil {
 		if res, handled := a.pinRefused(err); handled {
 			return res
@@ -782,7 +830,7 @@ func (a *App) MyComputer() Home {
 	}
 	h := Home{OK: true, Server: st.ServerURL, LastReportAt: "Never", Reported: st.LastPayload != nil}
 	if st.User != nil {
-		h.AssignedUser = formFromUser(*st.User)
+		h.AssignedUser = formFromUser(*st.User, st.Location)
 	}
 	if st.TokenErr != nil {
 		h.NeedsReregistration, h.Message = true, reregisterMessage
@@ -859,7 +907,7 @@ func (a *App) UpdateUser(f UserForm, pin string) Result {
 		return fail("Another action is still running. Please wait.")
 	}
 	defer a.busy.Unlock()
-	if _, err := a.svc.UpdateUser(a.ctx, userFromForm(f), pin); err != nil {
+	if _, err := a.svc.UpdateUser(a.ctx, userFromForm(f), locationChange(f), pin); err != nil {
 		if res, handled := a.pinRefused(err); handled {
 			return res
 		}
@@ -921,6 +969,7 @@ func validate(f UserForm, needPolicy bool) map[string]string {
 	if len(strings.TrimSpace(f.Phone)) > 64 {
 		errs["phone"] = "Phone is too long"
 	}
+	need("location", f.Location, "Location", maxLocation)
 	if needPolicy && !f.PolicyAccepted {
 		errs["policyAccepted"] = "Tick the box to continue"
 	}
@@ -929,7 +978,28 @@ func validate(f UserForm, needPolicy bool) map[string]string {
 
 var detailFields = map[string]string{
 	"full_name": "fullName", "employee_id": "employeeId", "department": "department",
-	"email": "email", "position": "position", "phone": "phone",
+	"email": "email", "position": "position", "phone": "phone", "location": "location",
+}
+
+// maxLocation is the server's limit (inventory.ts MAX_LOCATION_LENGTH).
+const maxLocation = 200
+
+// locationChange is the location to send with a details save: nil when it is what the form was
+// prefilled with (unchanged), so a newer value set by IT on the dashboard is not overwritten.
+func locationChange(f UserForm) *string {
+	l := strings.TrimSpace(f.Location)
+	if l == strings.TrimSpace(f.LocationBefore) {
+		return nil
+	}
+	return &l
+}
+
+// CurrentLocation is the PC's location for the details form: the server's when it answers (so the
+// form shows changes IT made on the dashboard), else the one saved on this PC.
+func (a *App) CurrentLocation() string {
+	ctx, cancel := context.WithTimeout(a.ctx, 5*time.Second)
+	defer cancel()
+	return a.svc.CurrentLocation(ctx)
 }
 
 func fieldErrorsFromDetails(e *api.Error) map[string]string {
@@ -1016,13 +1086,15 @@ func userFromForm(f UserForm) payload.UserDetails {
 	}
 }
 
-func formFromUser(u payload.UserDetails) *UserForm {
+func formFromUser(u payload.UserDetails, location string) *UserForm {
 	return &UserForm{
-		FullName:   u.FullName,
-		EmployeeID: u.EmployeeID,
-		Department: u.Department,
-		Email:      rd.Deref(u.Email),
-		Position:   rd.Deref(u.Position),
-		Phone:      rd.Deref(u.Phone),
+		Location:       location,
+		LocationBefore: location,
+		FullName:       u.FullName,
+		EmployeeID:     u.EmployeeID,
+		Department:     u.Department,
+		Email:          rd.Deref(u.Email),
+		Position:       rd.Deref(u.Position),
+		Phone:          rd.Deref(u.Phone),
 	}
 }

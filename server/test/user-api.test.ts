@@ -29,7 +29,8 @@ describe("PUT /api/agent/user", () => {
     const token = await registerDevice();
     const res = await putUser(token, { ...baseUser(), department: "Budget", position: null, phone: null });
     expect(res.status).toBe(200);
-    const body = (await res.json()) as UserDetails;
+    const { location, ...body } = (await res.json()) as UserDetails & { location: string | null };
+    expect(location).toBeNull(); // the device's current location (none set here)
     expect(validateUserRequest({ ...body, it_pin: "000000" })).toBe(true); // same fields as the request, minus the PIN
     expect(body).toMatchObject({ employee_id: "EMP-0001", department: "Budget", position: null, phone: null });
 

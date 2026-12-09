@@ -170,18 +170,18 @@ func (c *Client) UploadScan(ctx context.Context, token string, req payload.ScanR
 
 // UpdateUser sends the user's corrected details (or a new person's, which reassigns the
 // computer) with the current IT PIN, and returns the details as stored. A wrong PIN is a 403 *Error.
-func (c *Client) UpdateUser(ctx context.Context, token string, u payload.UserDetails, pin string) (*payload.UserDetails, error) {
-	return c.putUser(ctx, token, payload.UserRequest{UserDetails: u, ITPIN: pin})
+func (c *Client) UpdateUser(ctx context.Context, token string, u payload.UserDetails, location *string, pin string) (*payload.UserResponse, error) {
+	return c.putUser(ctx, token, payload.UserRequest{UserDetails: u, Location: location, ITPIN: pin})
 }
 
 // ConfirmUser saves the user's details with the approval code of IT's "confirm details" request
 // instead of the PIN (same employee ID only). A used, expired or wrong code is a 403 *Error.
-func (c *Client) ConfirmUser(ctx context.Context, token string, u payload.UserDetails, confirm payload.ConfirmApproval) (*payload.UserDetails, error) {
-	return c.putUser(ctx, token, payload.UserRequest{UserDetails: u, Confirm: &confirm})
+func (c *Client) ConfirmUser(ctx context.Context, token string, u payload.UserDetails, location *string, confirm payload.ConfirmApproval) (*payload.UserResponse, error) {
+	return c.putUser(ctx, token, payload.UserRequest{UserDetails: u, Location: location, Confirm: &confirm})
 }
 
-func (c *Client) putUser(ctx context.Context, token string, body payload.UserRequest) (*payload.UserDetails, error) {
-	var out payload.UserDetails
+func (c *Client) putUser(ctx context.Context, token string, body payload.UserRequest) (*payload.UserResponse, error) {
+	var out payload.UserResponse
 	if _, err := c.do(ctx, http.MethodPut, "/api/agent/user", token, body, &out, http.StatusOK); err != nil {
 		return nil, err
 	}
@@ -326,6 +326,21 @@ func (c *Client) Me(ctx context.Context, token string) (*payload.Me, error) {
 		return nil, errors.New("unexpected response from server")
 	}
 	return &out, nil
+}
+
+// AddressProof asks this address for the proof that it registered deviceID (offline address change).
+// No token is sent and there are no retries. A 404 *Error means the address does not know the PC.
+func (c *Client) AddressProof(ctx context.Context, deviceID, nonce string) (string, error) {
+	once := *c
+	once.Backoff = nil
+	var out payload.AddressProofResponse
+	if _, err := once.do(ctx, http.MethodPost, "/api/agent/address-proof", "", payload.AddressProofRequest{DeviceID: deviceID, Nonce: nonce}, &out, http.StatusOK); err != nil {
+		return "", err
+	}
+	if out.Proof == "" {
+		return "", errors.New("unexpected response from server")
+	}
+	return out.Proof, nil
 }
 
 // MoveResult reports to this (the old) server whether the PC follows a server move.
